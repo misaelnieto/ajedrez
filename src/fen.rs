@@ -43,7 +43,7 @@ impl ToPiece for Pair<'_, Rule> {
                     "{:?} Cannot be converted to any chess piece",
                     self.as_rule()
                 );
-                return None;
+                None
             }
         }
     }
@@ -51,7 +51,7 @@ impl ToPiece for Pair<'_, Rule> {
 
 impl FENStringParsing for str {
     fn parse_fen(&self) -> Result<ChessBoard, ParseError> {
-        let parsed_fen = match FENParser::parse(fen::Rule::fen_board, &self) {
+        let parsed_fen = match FENParser::parse(fen::Rule::fen_board, self) {
             Ok(mut pairs) => pairs.next().unwrap(),
             Err(e) => {
                 eprintln!("Invalid FEN string {}", e);
@@ -126,10 +126,9 @@ pub trait BoardAsFEN {
 impl BoardAsFEN for ChessBoard {
     fn as_fen(&self) -> String {
         let mut fen_code = String::new();
-        for rank in 0..BOARD_SIZE {
+        for (rank, row) in self.squares.iter().enumerate() {
             let mut empty_squares = 0;
-            for file in 0..BOARD_SIZE {
-                let square = self.squares[rank][file];
+            for square in row {
                 if square.is_empty() {
                     empty_squares += 1;
                     continue;
@@ -147,7 +146,7 @@ impl BoardAsFEN for ChessBoard {
                 fen_code.push('/');
             }
         }
-        fen_code.push_str(&*format!(
+        fen_code.push_str(&format!(
             " {} {} {} {} {}",
             self.active_color,
             self.get_castling_as_string(),

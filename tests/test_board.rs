@@ -1,4 +1,4 @@
-#[cfg(test)]
+﻿#[cfg(test)]
 mod tests {
     use ajedrez::Color::{Black, White};
     use ajedrez::PieceType::{King, Rook};
@@ -89,11 +89,11 @@ mod tests {
             )
             .get_castling(true);
 
-        assert_eq!(castling.white_kingside, true);
-        assert_eq!(castling.white_queenside, true);
-        assert_eq!(castling.black_kingside, true);
-        assert_eq!(castling.black_queenside, true);
-        assert_eq!(castling.check_empty_rows, true);
+        assert!(castling.white_kingside);
+        assert!(castling.white_queenside);
+        assert!(castling.black_kingside);
+        assert!(castling.black_queenside);
+        assert!(castling.check_empty_rows);
     }
 
     #[test]
@@ -129,10 +129,10 @@ mod tests {
             )
             .get_castling(true);
 
-        assert_eq!(castling.white_kingside, true);
-        assert_eq!(castling.white_queenside, true);
-        assert_eq!(castling.black_kingside, false);
-        assert_eq!(castling.black_queenside, false);
+        assert!(castling.white_kingside);
+        assert!(castling.white_queenside);
+        assert!(!castling.black_kingside);
+        assert!(!castling.black_queenside);
     }
 
     #[test]
@@ -168,8 +168,8 @@ mod tests {
             )
             .get_castling(true);
 
-        assert_eq!(castling.white_kingside, false);
-        assert_eq!(castling.white_queenside, false);
+        assert!(!castling.white_kingside);
+        assert!(!castling.white_queenside);
 
         // The king hasn't moved
         castling = board
@@ -183,8 +183,8 @@ mod tests {
                 }),
             )
             .get_castling(true);
-        assert_eq!(castling.white_kingside, false);
-        assert_eq!(castling.white_queenside, false);
+        assert!(!castling.white_kingside);
+        assert!(!castling.white_queenside);
 
         // Kingside Rook didn't move
         castling = board
@@ -198,8 +198,8 @@ mod tests {
                 }),
             )
             .get_castling(true);
-        assert_eq!(castling.white_kingside, true);
-        assert_eq!(castling.white_queenside, false);
+        assert!(castling.white_kingside);
+        assert!(!castling.white_queenside);
 
         // Qeeenside Rook didn't move
         castling = board
@@ -213,8 +213,8 @@ mod tests {
                 }),
             )
             .get_castling(true);
-        assert_eq!(castling.white_kingside, true);
-        assert_eq!(castling.white_queenside, true);
+        assert!(castling.white_kingside);
+        assert!(castling.white_queenside);
 
         // The king moved, but the rooks didn't
         castling = board
@@ -228,8 +228,8 @@ mod tests {
                 }),
             )
             .get_castling(true);
-        assert_eq!(castling.white_kingside, false);
-        assert_eq!(castling.white_queenside, false);
+        assert!(!castling.white_kingside);
+        assert!(!castling.white_queenside);
     }
 
     #[test]
@@ -265,10 +265,10 @@ mod tests {
             )
             .get_castling(true);
 
-        assert_eq!(castling.white_kingside, false);
-        assert_eq!(castling.white_queenside, false);
-        assert_eq!(castling.black_kingside, true);
-        assert_eq!(castling.black_queenside, true);
-        assert_eq!(castling.check_empty_rows, true);
+        assert!(!castling.white_kingside);
+        assert!(!castling.white_queenside);
+        assert!(castling.black_kingside);
+        assert!(castling.black_queenside);
+        assert!(castling.check_empty_rows);
     }
 }

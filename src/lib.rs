@@ -40,12 +40,17 @@
 //! useful for loading games or testing specific scenarios.
 //!
 //! ```rust
-//! use ajedrez::{ChessBoard, BoardAsFEN};
+//! use ajedrez::{BoardAsFEN, ChessBoard, FENStringParsing};
+//! use std::str::FromStr;
 //!
 //! fn main() {
 //!     let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-//!     let board = ChessBoard::from_fen(fen).unwrap();
-//!     println!("{}", board.as_str());
+//!     let board = fen.parse_fen().unwrap();
+//!     assert_eq!(fen, board.as_fen());
+//!
+//!     // Or via `FromStr`
+//!     let board = ChessBoard::from_str(fen).unwrap();
+//!     assert_eq!(fen, board.as_fen());
 //! }
 //! ```
 //!
@@ -53,21 +58,19 @@
 //! The library provides utilities to detect if a king is in check or checkmate.
 //!
 //! ```rust
-//! use ajedrez::{ChessBoard, Color};
+//! use ajedrez::{ChessBoard, Color, PieceType};
 //!
 //! fn main() {
 //!     let mut board = ChessBoard::new();
 //!
-//!     // Set up a simple checkmate position
-//!     board.set_piece(1, &'e', Color::Black, PieceType::King);
-//!     board.set_piece(8, &'e', Color::White, PieceType::Queen);
-//!     board.set_piece(8, &'d', Color::White, PieceType::King);
+//!     // Set up a position where the black king is in check
+//!     board.set_piece(8, &'h', Color::Black, PieceType::King);
+//!     board.set_piece(7, &'g', Color::White, PieceType::Queen);
+//!     board.set_piece(6, &'f', Color::White, PieceType::King);
 //!
-//!     // Check if the black king is in checkmate
-//!     let black_king_pos = (0, 4); // e8
-//!     if board.is_king_in_check(black_king_pos) {
-//!         println!("The black king is in check!");
-//!     }
+//!     let black_king_pos = (0, 7); // h8
+//!     assert!(board.is_king_in_check(black_king_pos));
+//!     println!("The black king is in check!");
 //! }
 //! ```
 //!
@@ -141,8 +144,8 @@ pub const BOARD_SIZE: usize = 8;
 // Chessboard is 8x8
 pub const BOARD_SIZE_RANGE_0: Range<usize> = 0..BOARD_SIZE;
 const BOARD_SIZE_RANGE_1: RangeInclusive<usize> = 1..=BOARD_SIZE;
-const RANK_BASE_U8: u8 = '1' as u8;
-const FILE_BASE_U8: u8 = 'a' as u8;
+const RANK_BASE_U8: u8 = b'1';
+const FILE_BASE_U8: u8 = b'a';
 const RANK_UNICODE_USIZE_RANGE: RangeInclusive<usize> = 49..=56;
 const FILE_USIZE_RANGE: RangeInclusive<usize> = 97..=104;
 const FILE_CHAR_RANGE: RangeInclusive<char> = 'a'..='h';
@@ -299,7 +302,7 @@ impl fmt::Display for Piece {
             Queen => "queen",
             King => "king",
         };
-        write!(f, "{} {}", self.color.to_string(), piece_name)
+        write!(f, "{} {}", self.color, piece_name)
     }
 }
 
@@ -414,6 +417,12 @@ impl Square {
     }
 }
 
+impl Default for ChessBoard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl fmt::Display for Square {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.piece {
@@ -511,38 +520,6 @@ impl File2Index for str {
             .next()
             .expect("File should have at least one character")
             .file_to_zero_base_index()
-    }
-}
-
-trait Rank2Index {
-    fn rank_to_zero_base_index(&self) -> Result<usize, String>;
-}
-
-impl Rank2Index for char {
-    fn rank_to_zero_base_index(&self) -> Result<usize, String> {
-        match self {
-            '1' => Ok(0),
-            '2' => Ok(1),
-            '3' => Ok(2),
-            '4' => Ok(3),
-            '5' => Ok(4),
-            '6' => Ok(5),
-            '7' => Ok(6),
-            '8' => Ok(7),
-            _ => Err(format!(
-                "Rank must be a digit between 1 and 8, you provided {}",
-                self
-            )),
-        }
-    }
-}
-
-impl Rank2Index for str {
-    fn rank_to_zero_base_index(&self) -> Result<usize, String> {
-        self.chars()
-            .next()
-            .expect("Rank should have at least one character")
-            .rank_to_zero_base_index()
     }
 }
 
@@ -867,7 +844,7 @@ impl ChessBoard {
             white_queenside: self.can_castle(White, ChessMove::CastleQueenside, check_empty_rows),
             black_kingside: self.can_castle(Black, ChessMove::CastleKingside, check_empty_rows),
             black_queenside: self.can_castle(Black, ChessMove::CastleQueenside, check_empty_rows),
-            check_empty_rows: check_empty_rows,
+            check_empty_rows,
         }
     }
 
@@ -898,7 +875,7 @@ impl ChessBoard {
         b.push_str("    a   b   c   d   e   f   g   h\n");
         b.push_str("  ┌───┬───┬───┬───┬───┬───┬───┬───┐\n");
         for row in BOARD_SIZE_RANGE_0 {
-            b.push_str(&*format!("{} │", row));
+            b.push_str(&format!("{} │", row));
             for col in BOARD_SIZE_RANGE_0 {
                 let token = match self.squares[row][col].piece {
                     Some(piece) => {
@@ -931,21 +908,21 @@ impl ChessBoard {
                             None => "·".to_string().into(),
                         };
                         if self.highlighted.get(&(row, col)).unwrap() == &White {
-                            b.push_str(&*format!(" {} │", colored_token.black().on_yellow()));
+                            b.push_str(&format!(" {} │", colored_token.black().on_yellow()));
                         } else {
-                            b.push_str(&*format!(" {} │", colored_token.black().on_blue()));
+                            b.push_str(&format!(" {} │", colored_token.black().on_blue()));
                         }
                     }
                     #[cfg(not(feature = "color"))]
                     {
                         // No ANSI highlighting when color feature is disabled.
-                        b.push_str(&*format!(" {} │", token));
+                        b.push_str(&format!(" {} │", token));
                     }
                 } else {
-                    b.push_str(&*format!(" {} │", token));
+                    b.push_str(&format!(" {} │", token));
                 };
             }
-            b.push_str(&*format!(" {}\n", BOARD_SIZE - row));
+            b.push_str(&format!(" {}\n", BOARD_SIZE - row));
             if row < 7 {
                 b.push_str("  ├───┼───┼───┼───┼───┼───┼───┼───┤\n")
             }
@@ -1391,11 +1368,11 @@ impl ChessBoard {
 
     pub fn find_pieces(&self, piece_type: PieceType, color: Color) -> Vec<&Square> {
         let mut squares: Vec<&Square> = Vec::new();
-        for i in 0..BOARD_SIZE {
-            for j in 0..BOARD_SIZE {
-                if let Some(piece) = self.squares[i][j].piece {
+        for row in &self.squares {
+            for square in row {
+                if let Some(piece) = square.piece {
                     if piece.color == color && piece.piece_type == piece_type {
-                        squares.push(&self.squares[i][j]);
+                        squares.push(square);
                     }
                 }
             }
@@ -1405,11 +1382,11 @@ impl ChessBoard {
 
     pub fn find_king(&self, king_color: Color) -> Option<(i32, i32)> {
         // Find the king's position
-        for i in 0..BOARD_SIZE {
-            for j in 0..BOARD_SIZE {
-                if let Some(piece) = self.squares[i][j].piece {
+        for (i, row) in self.squares.iter().enumerate() {
+            for (j, square) in row.iter().enumerate() {
+                if let Some(piece) = square.piece {
                     if piece.color == king_color && piece.piece_type == PieceType::King {
-                        Some((i, j));
+                        return Some((i as i32, j as i32));
                     }
                 }
             }
@@ -1430,11 +1407,7 @@ impl ChessBoard {
                     .iter()
                     .map(|mov| mov.to)
                     .collect::<BTreeSet<(usize, usize)>>();
-                let targeted = self.targeted_squares(if king.color == Color::White {
-                    Color::Black
-                } else {
-                    Color::Black
-                });
+                let targeted = self.targeted_squares(Color::Black);
                 let constrained = intrinsic
                     .difference(&targeted)
                     .cloned()
@@ -1450,18 +1423,14 @@ impl ChessBoard {
                 // if we still have moves left, remove the ones that would set the king into checkmate
                 let moves_copy = moves.clone();
                 moves.clear();
-                if moves_copy.len() > 0 {
+                if !moves_copy.is_empty() {
                     for m in moves_copy {
                         // Move the king to the new possible position
                         self.squares[m.from.0][m.from.1].piece = None;
                         self.squares[m.to.0][m.to.1].piece = Some(king);
 
                         // If the king is not in check, it is a good move
-                        let targeted = self.targeted_squares(if king.color == Color::White {
-                            Color::Black
-                        } else {
-                            Color::Black
-                        });
+                        let targeted = self.targeted_squares(Color::Black);
                         if !targeted.contains(&position) {
                             moves.push(m);
                         }
@@ -1583,7 +1552,7 @@ impl ChessBoard {
     ///
     /// * `color`: The player color. Either Black or White
     /// * `castle_type`: Either `ChessMove::CastleKingside` or `CastleQueenside`. If you pass something else the method
-    ///    will fail silently and return false.
+    ///   will fail silently and return false.
     /// * `check_empty_squares`: If false it will ignore rule number #2
     ///
     /// ## Return

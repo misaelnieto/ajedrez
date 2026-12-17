@@ -9,8 +9,8 @@ use pest_derive::Parser;
 use crate::fen::INITIAL_FEN_BOARD;
 use crate::PieceType::{Bishop, King, Knight, Pawn, Queen, Rook};
 use crate::{
-    rank_to_index, ChessBoard, ChessMove, ChessMoveError, Color, FENStringParsing, File2Index,
-    Move, PieceType,
+    rank_to_index, BoardAsFEN, ChessBoard, ChessMove, ChessMoveError, Color, FENStringParsing,
+    File2Index, Move, PieceType,
 };
 
 #[derive(Parser)]
@@ -54,7 +54,7 @@ impl PieceMove<'_> {
             move_ix: 0,
         };
 
-        for part in parsed_move.into_inner().into_iter() {
+        for part in parsed_move.into_inner() {
             match part.as_rule() {
                 Rule::piece => {
                     mp.piece = match part.as_str() {
@@ -98,10 +98,7 @@ pub struct PGNGame<'a> {
 
 impl<'a> PGNGame<'a> {
     pub fn new(pgn_str: &'a str) -> Option<PGNGame<'a>> {
-        let parsed_pgn = PGNParser::parse(Rule::game, &pgn_str)
-            .expect("Invalid PGN file") // unwrap the parse result
-            .next()
-            .unwrap();
+        let parsed_pgn = PGNParser::parse(Rule::game, pgn_str).ok()?.next()?;
         let mut g = PGNGame {
             board: INITIAL_FEN_BOARD
                 .parse_fen()
@@ -120,14 +117,13 @@ impl<'a> PGNGame<'a> {
                     g.metadata.insert(key, value);
                 }
                 Rule::game_result => {
-                    let inner_pairs = child_node.into_inner();
-                    g.game_result = String::from(inner_pairs.as_str());
+                    g.game_result = child_node.as_str().to_string();
                 }
                 Rule::move_list => {
                     g.moves.extend(child_node.into_inner());
                 }
                 _ => {
-                    println!("Unknown rule {:?}", child_node);
+                    warn!("Ignoring rule {:?}", child_node.as_rule());
                 }
             }
         }
@@ -160,6 +156,43 @@ impl<'a> PGNGame<'a> {
         println!("---------------------------------------------");
     }
 
+    /// Plays every move in the game without printing anything.
+    ///
+    /// Returns an error at the first move that cannot be applied.
+    pub fn play_silently(&mut self) -> Result<(), ChessMoveError> {
+        for ix in 0..self.moves.len() {
+            // Clone the move pair to avoid borrowing issues.
+            let full_move = self.moves[ix].clone();
+            self.process_move_pair(&full_move)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the parsed PGN metadata tags.
+    pub fn metadata(&self) -> &HashMap<String, String> {
+        &self.metadata
+    }
+
+    /// Returns the game result tag (e.g. `1-0`, `0-1` or `1/2-1/2`).
+    pub fn game_result(&self) -> &str {
+        &self.game_result
+    }
+
+    /// Returns the number of move pairs (full moves) parsed from the PGN.
+    pub fn moves_count(&self) -> usize {
+        self.moves.len()
+    }
+
+    /// Returns the current board state.
+    pub fn board(&self) -> &ChessBoard {
+        &self.board
+    }
+
+    /// Returns the current board state as a FEN string.
+    pub fn as_fen(&self) -> String {
+        self.board.as_fen()
+    }
+
     pub fn process_move_pair(&mut self, move_pair: &Pair<Rule>) -> Result<String, ChessMoveError> {
         let mut move_number: usize = 0;
         let mut log_str = String::new();
@@ -176,8 +209,7 @@ impl<'a> PGNGame<'a> {
                     write!(
                         log_str,
                         "White: {}",
-                        self.process_complete_move(move_number, Color::White, &mv)
-                            .unwrap()
+                        self.process_complete_move(move_number, Color::White, &mv)?
                     )
                     .unwrap();
                 }
@@ -185,8 +217,7 @@ impl<'a> PGNGame<'a> {
                     write!(
                         log_str,
                         " | Black: {}",
-                        self.process_complete_move(move_number, Color::Black, &mv)
-                            .unwrap()
+                        self.process_complete_move(move_number, Color::Black, &mv)?
                     )
                     .unwrap();
                 }
