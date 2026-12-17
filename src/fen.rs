@@ -7,9 +7,9 @@ use pest_derive::Parser;
 
 use crate::Color::{Black, White};
 use crate::PieceType::{Bishop, King, Knight, Pawn, Queen, Rook};
-use crate::{fen, ChessBoard, Color, ParseError, Piece, BOARD_SIZE};
+use crate::{fen, CastlingRights, ChessBoard, Color, ParseError, Piece, BOARD_SIZE};
 
-pub const INITIAL_FEN_BOARD: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 0";
+pub const INITIAL_FEN_BOARD: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 0";
 
 #[derive(Parser)]
 #[grammar = "fen.pest"]
@@ -88,6 +88,18 @@ impl FENStringParsing for str {
                     board.active_color = Color::from_str(p0.as_str())
                         .expect("Active color should be either 'b' or 'w'");
                 }
+                Rule::castling => {
+                    let castling = p0.as_str();
+                    board.castling_rights = CastlingRights {
+                        white_kingside: castling.contains('K'),
+                        white_queenside: castling.contains('Q'),
+                        black_kingside: castling.contains('k'),
+                        black_queenside: castling.contains('q'),
+                    };
+                }
+                Rule::no_castling => {
+                    board.castling_rights = CastlingRights::default();
+                }
                 Rule::en_passant_square => {
                     board.passant_square = board.get_square_a(p0.as_str());
                 }
@@ -151,8 +163,8 @@ impl BoardAsFEN for ChessBoard {
             self.active_color,
             self.get_castling_as_string(),
             match self.passant_square {
-                None => '-',
-                Some(_) => self.passant_square.unwrap().as_fen(),
+                None => "-".to_string(),
+                Some(square) => format!("{}{}", square.file, square.rank),
             },
             self.half_moves,
             self.full_moves

@@ -1,10 +1,10 @@
-﻿#[cfg(test)]
+#[cfg(test)]
 mod tests {
     use ajedrez::Color::{Black, White};
     use ajedrez::PieceType::{King, Rook};
     use ajedrez::{
-        ChessBoard, Color, Piece, PieceType, Square, DEFAULT_KINGSIDE_ROOK_COL, DEFAULT_KING_COL,
-        DEFAULT_QUEENSIDE_ROOK_COL,
+        ChessBoard, Color, FENStringParsing, Piece, PieceType, Square, DEFAULT_KINGSIDE_ROOK_COL,
+        DEFAULT_KING_COL, DEFAULT_QUEENSIDE_ROOK_COL,
     };
 
     #[test]
@@ -270,5 +270,13 @@ mod tests {
         assert!(castling.black_kingside);
         assert!(castling.black_queenside);
         assert!(castling.check_empty_rows);
+    }
+
+    #[test]
+    fn test_find_king() {
+        let board = "4k3/8/8/8/8/8/8/4K3 w - - 0 0".parse_fen().unwrap();
+        assert_eq!(Some((0, 4)), board.find_king(Black));
+        assert_eq!(Some((7, 4)), board.find_king(White));
+        assert_eq!(None, ChessBoard::new().find_king(White));
     }
 }

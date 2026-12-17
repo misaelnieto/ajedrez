@@ -41,8 +41,8 @@ wasm-pack build wasm --target web
 - `game.ascii(): string` – plain ASCII/Unicode board rendering (no ANSI colors)
 - `game.turn(): "white" | "black"`
 - `game.make_move(from: string, to: string): string` – e.g. `make_move("e2", "e4")`
-- `game.legal_moves(from: string): string[]` – intrinsic moves for the piece; king moves use the engine's constrained king generator
+- `game.legal_moves(from: string): string[]` — full legal destination squares for the piece (king-safety filtered, including castling, en passant and promotions)
 
 Notes:
 - The wrapper is intentionally thin and does not change engine rules.
-- `legal_moves` reflects the engine's current move generation APIs; it is not a full legal-move validator for every piece type.
+- `legal_moves` uses the engine's full legal move generator.

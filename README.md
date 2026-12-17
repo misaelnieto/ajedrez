@@ -13,7 +13,6 @@ Dual-licensed under [Apache 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
 - [x] Basic PGN loader
 - [x] Basic FEN support 
 - [x] Unit tests
-- [x] Performance benchmarks
 - [ ] User interface
 - [ ] Comprehensive documentation
 - [ ] Published on crates.io

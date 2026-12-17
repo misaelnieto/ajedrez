@@ -3,7 +3,8 @@ mod tests {
     use std::str::FromStr;
 
     use ajedrez::{
-        pos_from_str, ChessMove, Color, FENStringParsing, Move, ParseError, BOARD_SIZE_RANGE_0,
+        pos_from_str, BoardAsFEN, ChessMove, ChessMoveError, Color, FENStringParsing, Move,
+        ParseError, PieceType, BOARD_SIZE_RANGE_0,
     };
 
     #[test]
@@ -351,7 +352,7 @@ mod tests {
     #[test]
     fn test_castling_kingside() {
         // Example board taken from wikipedia, Castling
-        let board = "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 0".parse_fen().unwrap();
+        let board = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 0".parse_fen().unwrap();
         assert!(board.can_castle(Color::White, ChessMove::CastleKingside, true));
         assert!(board.can_castle(Color::Black, ChessMove::CastleKingside, true));
     }
@@ -359,7 +360,7 @@ mod tests {
     #[test]
     fn test_castling_queenside() {
         // Example board taken from wikipedia, Castling
-        let board = "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 0".parse_fen().unwrap();
+        let board = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 0".parse_fen().unwrap();
         assert!(board.can_castle(Color::Black, ChessMove::CastleQueenside, true));
         assert!(board.can_castle(Color::White, ChessMove::CastleQueenside, true));
     }
@@ -450,5 +451,181 @@ mod tests {
         assert_eq!((2, 4), possible_moves[5].to);
         assert_eq!((4, 2), possible_moves[6].to);
         assert_eq!((4, 4), possible_moves[7].to);
+    }
+
+    #[test]
+    fn test_constrained_black_king_uses_opponent_attacks() {
+        // The black king is in check by the white rook on the e-file. Moving
+        // to e7 would keep it in check and must be filtered out.
+        let mut board = "4k3/8/8/8/8/8/8/4R1K1 b - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_constrained_king_moves(pos_from_str("e8").unwrap());
+        assert!(!moves.iter().any(|mv| mv.to == pos_from_str("e7").unwrap()));
+        assert!(moves.iter().any(|mv| mv.to == pos_from_str("d8").unwrap()));
+    }
+
+    #[test]
+    fn test_pawn_can_capture_towards_a_file() {
+        let board = "8/8/8/p7/1P6/8/8/8 w - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("b4").unwrap());
+        assert!(moves.iter().any(|mv| mv.to == pos_from_str("a5").unwrap()));
+    }
+
+    #[test]
+    fn test_pawn_does_not_capture_own_piece() {
+        let board = "8/8/8/P7/1P6/8/8/8 w - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("b4").unwrap());
+        assert!(!moves.iter().any(|mv| mv.to == pos_from_str("a5").unwrap()));
+    }
+
+    #[test]
+    fn test_pawn_double_step_requires_empty_intermediate_square() {
+        let board = "8/8/8/8/8/4N3/4P3/8 w - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("e2").unwrap());
+        assert!(moves.is_empty());
+    }
+
+    #[test]
+    fn test_pawn_promotion_generates_all_pieces() {
+        let board = "8/P7/8/8/8/8/8/4K2k w - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("a7").unwrap());
+        assert_eq!(4, moves.len());
+        assert!(moves.iter().all(|mv| mv.to == pos_from_str("a8").unwrap()));
+        for promotion in [
+            PieceType::Queen,
+            PieceType::Rook,
+            PieceType::Bishop,
+            PieceType::Knight,
+        ] {
+            assert!(moves.iter().any(|mv| mv.promotion == Some(promotion)));
+        }
+    }
+
+    #[test]
+    fn test_move_piece_promotes() {
+        let mut board = "8/P7/8/8/8/8/8/4K2k w - - 0 0".parse_fen().unwrap();
+        let mv = Move::new_promotion(
+            pos_from_str("a7").unwrap(),
+            pos_from_str("a8").unwrap(),
+            PieceType::Rook,
+        );
+        assert!(board.move_piece(mv).is_ok());
+        assert_eq!(
+            board.get_piece_a("a8").map(|piece| piece.piece_type),
+            Some(PieceType::Rook)
+        );
+        assert_eq!(0, board.half_moves);
+        assert_eq!(None, board.passant_square);
+    }
+
+    #[test]
+    fn test_move_piece_defaults_to_queen_promotion() {
+        let mut board = "8/P7/8/8/8/8/8/4K2k w - - 0 0".parse_fen().unwrap();
+        assert!(board
+            .move_piece(Move::new(
+                pos_from_str("a7").unwrap(),
+                pos_from_str("a8").unwrap()
+            ))
+            .is_ok());
+        assert_eq!(
+            board.get_piece_a("a8").map(|piece| piece.piece_type),
+            Some(PieceType::Queen)
+        );
+    }
+
+    #[test]
+    fn test_en_passant_capture() {
+        let mut board = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("e5").unwrap());
+        assert!(moves.iter().any(|mv| mv.to == pos_from_str("d6").unwrap()));
+
+        assert!(board
+            .move_piece(Move::new(
+                pos_from_str("e5").unwrap(),
+                pos_from_str("d6").unwrap()
+            ))
+            .is_ok());
+        assert_eq!(None, board.get_piece_a("d5"));
+        assert_eq!(
+            board.get_piece_a("d6").map(|piece| piece.piece_type),
+            Some(PieceType::Pawn)
+        );
+        assert_eq!(None, board.passant_square);
+        assert_eq!(0, board.half_moves);
+    }
+
+    #[test]
+    fn test_en_passant_only_when_available() {
+        let board = "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 0".parse_fen().unwrap();
+        let moves = board.generate_intrinsic_pawn_moves(pos_from_str("e5").unwrap());
+        assert!(!moves.iter().any(|mv| mv.to == pos_from_str("d6").unwrap()));
+    }
+
+    #[test]
+    fn test_half_moves_and_en_passant_square_are_updated() {
+        let mut board = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 0".parse_fen().unwrap();
+        assert!(board
+            .move_piece(Move::new(
+                pos_from_str("e2").unwrap(),
+                pos_from_str("e4").unwrap()
+            ))
+            .is_ok());
+        assert_eq!(0, board.half_moves);
+        assert_eq!(
+            board
+                .passant_square
+                .map(|sq| format!("{}{}", sq.file, sq.rank)),
+            Some("e3".to_string())
+        );
+        assert_eq!(board.as_fen(), "4k3/8/8/8/4P3/8/8/4K3 b - e3 0 0");
+
+        assert!(board
+            .move_piece(Move::new(
+                pos_from_str("e8").unwrap(),
+                pos_from_str("e7").unwrap()
+            ))
+            .is_ok());
+        assert_eq!(1, board.half_moves);
+        assert_eq!(None, board.passant_square);
+    }
+
+    #[test]
+    fn test_move_piece_rejects_pinned_piece_leaving_king_in_check() {
+        let mut board = "k3r3/8/8/8/8/8/4R3/4K3 w - - 0 0".parse_fen().unwrap();
+        let result = board.move_piece(Move::new(
+            pos_from_str("e2").unwrap(),
+            pos_from_str("a2").unwrap(),
+        ));
+        assert_eq!(Err(ChessMoveError::InvalidMove), result);
+    }
+
+    #[test]
+    fn test_move_piece_rejects_illegal_piece_movement() {
+        let mut board = "4k3/8/8/8/8/8/8/4K3 w - - 0 0".parse_fen().unwrap();
+        let result = board.move_piece(Move::new(
+            pos_from_str("e1").unwrap(),
+            pos_from_str("e3").unwrap(),
+        ));
+        assert_eq!(Err(ChessMoveError::InvalidMove), result);
+    }
+
+    #[test]
+    fn test_castling_clears_rights_and_updates_counters() {
+        let mut board = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 0".parse_fen().unwrap();
+        assert!(board
+            .move_piece(Move::new(
+                pos_from_str("e1").unwrap(),
+                pos_from_str("g1").unwrap()
+            ))
+            .is_ok());
+        assert_eq!(1, board.half_moves);
+        assert_eq!(
+            board.get_piece_a("g1").map(|piece| piece.piece_type),
+            Some(PieceType::King)
+        );
+        assert_eq!(
+            board.get_piece_a("f1").map(|piece| piece.piece_type),
+            Some(PieceType::Rook)
+        );
+        assert_eq!(board.get_castling_as_string(), "kq");
     }
 }

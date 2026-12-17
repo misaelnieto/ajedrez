@@ -28,6 +28,8 @@ pub struct PieceMove<'a> {
     row_disambiguator: i8,
     /// zero based index column disambiguator
     col_disambiguator: i8,
+    /// Piece to promote to, if this is a promotion move.
+    promotion: Option<PieceType>,
 
     // Fields are useful for debugging purposes
     #[allow(dead_code)]
@@ -49,6 +51,7 @@ impl PieceMove<'_> {
             to_col: -1,
             row_disambiguator: -1,
             col_disambiguator: -1,
+            promotion: None,
             rule: parsed_move.as_rule(),
             as_str: parsed_move.as_str(),
             move_ix: 0,
@@ -66,23 +69,34 @@ impl PieceMove<'_> {
                         _ => Pawn,
                     }
                 }
-                Rule::disambiguator => {
-                    let d = part.as_str();
-                    let value = d.file_to_zero_base_index();
-                    if value.is_ok() {
-                        mp.col_disambiguator = d.file_to_zero_base_index().unwrap() as i8;
+                Rule::disambiguator | Rule::from_file | Rule::files => {
+                    let text = part.as_str();
+                    if let Ok(col) = text.file_to_zero_base_index() {
+                        mp.col_disambiguator = col as i8;
+                    } else if let Ok(rank) = text.parse::<usize>() {
+                        mp.row_disambiguator = rank_to_index(rank) as i8;
                     } else {
-                        mp.row_disambiguator = d.file_to_zero_base_index().unwrap() as i8;
+                        warn!("Ignoring invalid disambiguator: {}", text);
                     }
                 }
                 Rule::to_file => {
                     mp.to_col = part.as_str().file_to_zero_base_index().unwrap() as i8;
                 }
-                Rule::to_rank => {
+                Rule::to_rank | Rule::promoted_ranks => {
                     mp.to_row = rank_to_index(part.as_str().parse::<usize>().unwrap()) as i8;
                 }
-
-                _ => todo!("Unexpected rule!"),
+                Rule::promoted_piece => {
+                    mp.promotion = match part.as_str() {
+                        "Q" => Some(Queen),
+                        "R" => Some(Rook),
+                        "B" => Some(Bishop),
+                        "N" => Some(Knight),
+                        _ => None,
+                    };
+                }
+                _ => {
+                    warn!("Ignoring unexpected PGN rule {:?}", part.as_rule());
+                }
             }
         }
         mp
@@ -267,52 +281,69 @@ impl<'a> PGNGame<'a> {
     }
 
     fn infer_move(&mut self, movement: &mut PieceMove) -> Result<String, ChessMoveError> {
-        let mut available_pieces = self.board.find_pieces(movement.piece, movement.color);
-
-        // If we have a disambiguator, discard pieces that are not from that column
-        if movement.row_disambiguator >= 0 {
-            available_pieces.retain(|sq| sq.row == movement.row_disambiguator as usize);
-        }
-        if movement.col_disambiguator >= 0 {
-            available_pieces.retain(|sq| sq.col == movement.col_disambiguator as usize);
-        }
+        let available_pieces = self.board.find_pieces(movement.piece, movement.color);
+        let mut available_pieces: Vec<(usize, usize)> = available_pieces
+            .into_iter()
+            .filter(|sq| {
+                (movement.row_disambiguator < 0 || sq.row == movement.row_disambiguator as usize)
+                    && (movement.col_disambiguator < 0
+                        || sq.col == movement.col_disambiguator as usize)
+            })
+            .map(|sq| (sq.row, sq.col))
+            .collect();
 
         // Fail early
         if available_pieces.is_empty() {
             return Err(ChessMoveError::StartPieceMissing);
         }
 
-        // If we are down to one piece, we are done!
-        if available_pieces.len() == 1 {
-            movement.from_col = available_pieces[0].col as i8;
-            movement.from_row = available_pieces[0].row as i8;
-        } else {
-            // Ok we have more work left to be done.
-            // Gather all possible moves from the all the available pieces
-            let mut possible_moves: Vec<Move> = Vec::new();
-            for p in available_pieces {
-                let mut i_moves = self.board.generate_intrinsic_moves((p.row, p.col));
-                // Discard moves that don't go to our target square
-                i_moves.retain(|mv| {
-                    (mv.to.0, mv.to.1) == (movement.to_row as usize, movement.to_col as usize)
-                });
-                possible_moves.extend(i_moves.iter());
-            }
-
-            if possible_moves.len() == 1 {
-                movement.from_row = possible_moves[0].from.0 as i8;
-                movement.from_col = possible_moves[0].from.1 as i8;
-            } else {
-                // We still have multiple movements to chose from.
-                return Err(ChessMoveError::TooManyPossibleMoves);
+        let target = (movement.to_row as usize, movement.to_col as usize);
+        let mut possible_moves: Vec<Move> = Vec::new();
+        for from in available_pieces.drain(..) {
+            for candidate in self.board.generate_legal_moves(from) {
+                if candidate.to != target {
+                    continue;
+                }
+                if let Some(promotion) = movement.promotion {
+                    if candidate.promotion != Some(promotion) {
+                        continue;
+                    }
+                }
+                possible_moves.push(candidate);
             }
         }
 
-        // Do the move!
-        self.board.move_piece(Move {
-            from: (movement.from_row as usize, movement.from_col as usize),
-            to: (movement.to_row as usize, movement.to_col as usize),
-            castling: false,
-        })
+        match possible_moves.len() {
+            0 => Err(ChessMoveError::InvalidMove),
+            1 => {
+                let mv = possible_moves[0];
+                movement.from_row = mv.from.0 as i8;
+                movement.from_col = mv.from.1 as i8;
+                self.board.move_piece(mv)
+            }
+            _ => Err(ChessMoveError::TooManyPossibleMoves),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_piece_move_numeric_disambiguator() {
+        let white_move = PGNParser::parse(Rule::white_move, "R1a3")
+            .expect("should parse")
+            .next()
+            .unwrap();
+        let move_piece = white_move.into_inner().next().unwrap();
+        let parsed_move = move_piece.into_inner().next().unwrap();
+        let movement = PieceMove::from_rule(parsed_move);
+        assert_eq!(movement.piece, PieceType::Rook);
+        // "1" is rank 1, i.e. zero-based row 7.
+        assert_eq!(movement.row_disambiguator, 7);
+        assert_eq!(movement.to_col, 0);
+        // "3" is rank 3, i.e. zero-based row 5.
+        assert_eq!(movement.to_row, 5);
     }
 }

@@ -54,27 +54,17 @@ impl Game {
             .map_err(|e| JsValue::from_str(&format!("{e:?}")))
     }
 
-    /// Returns legal/available destination squares for the piece at `from` (e.g. "e2").
+    /// Returns legal destination squares for the piece at `from` (e.g. "e2").
     ///
-    /// This uses the engine's intrinsic move generation for that piece. It does not
-    /// apply full legality filtering for all piece types (only king moves are
-    /// constrained by check in the engine API).
+    /// Uses the engine's full legal move generator, including king-safety
+    /// filtering, castling, en passant and promotions.
     pub fn legal_moves(&self, from: &str) -> Result<Vec<String>, JsValue> {
         let from_pos = pos_from_str(from).map_err(js_err)?;
-        let piece = self
-            .board
+        self.board
             .get_piece_0(from_pos.0, from_pos.1)
             .ok_or_else(|| JsValue::from_str("No piece at source square"))?;
 
-        let moves = if piece.piece_type == ajedrez::PieceType::King {
-            // The engine's constrained king move generator requires &mut self.
-            // Reconstruct a temporary board from FEN so we don't mutate JS-visible state.
-            use ajedrez::BoardAsFEN;
-            let mut board = ChessBoard::from_str(&self.board.as_fen()).map_err(js_err)?;
-            board.generate_constrained_king_moves(from_pos)
-        } else {
-            self.board.generate_intrinsic_moves(from_pos)
-        };
+        let moves = self.board.generate_legal_moves(from_pos);
 
         let mut out = Vec::with_capacity(moves.len());
         for mv in moves {

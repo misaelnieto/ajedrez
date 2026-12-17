@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use ajedrez::{ChessMoveError, Color, PGNGame};
+    use ajedrez::{ChessMoveError, Color, PGNGame, PieceType};
     use std::fs;
 
     fn load_pgn(filename: &str) -> String {
@@ -56,7 +56,7 @@ mod tests {
         );
         assert_eq!(
             game.as_fen(),
-            "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b - - 0 16"
+            "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 16"
         );
         // The mating rook is on d8, as expected after 17. Rd8#.
         assert_eq!(
@@ -80,7 +80,10 @@ mod tests {
             game.metadata().get("Black").map(String::as_str),
             Some("Robert James Fischer")
         );
-        assert_eq!(game.as_fen(), "8/1Q3pk1/6p1/2p1br1p/7P/6K1/8/8 w - - 0 41");
+        assert_eq!(
+            game.as_fen(),
+            "1Q6/5pk1/2p3p1/1p2N2p/1b5P/1bn5/2r3P1/2K5 w - - 16 41"
+        );
     }
 
     #[test]
@@ -96,7 +99,7 @@ mod tests {
         );
         assert_eq!(
             game.as_fen(),
-            "8/8/4R1p1/2k3p1/1p4P1/1P1b1P2/3K1n2/8 b - - 0 42"
+            "8/8/4R1p1/2k3p1/1p4P1/1P1b1P2/3K1n2/8 b - - 2 42"
         );
         assert_eq!(game.board().active_color, Color::Black);
     }
@@ -116,7 +119,7 @@ mod tests {
             game.metadata().get("White").map(String::as_str),
             Some("Erigaisi, Arjun")
         );
-        assert_eq!(game.as_fen(), "3k4/6P1/p7/3p2P1/4qQK1/8/8/8 b - - 0 63");
+        assert_eq!(game.as_fen(), "3k4/6P1/p7/3p2P1/4qQK1/8/8/8 b - - 6 63");
     }
 
     #[test]
@@ -139,5 +142,16 @@ mod tests {
             PGNGame::new("1. e4 e5 2. Qh5 Qe7 3. Qxe5 Qxe5 4. Qh5 1-0").expect("PGN should parse");
         assert_eq!(game.moves_count(), 4);
         assert_eq!(game.play_silently(), Err(ChessMoveError::StartPieceMissing));
+    }
+
+    #[test]
+    fn test_pgn_pawn_promotion() {
+        let mut game = PGNGame::new("1. e4 d5 2. exd5 c6 3. dxc6 Nf6 4. cxb7 e5 5. bxa8=Q 1-0")
+            .expect("PGN should parse");
+        assert_eq!(game.moves_count(), 5);
+        assert!(game.play_silently().is_ok());
+        let promoted = game.board().get_piece_a("a8").expect("queen on a8");
+        assert_eq!(promoted.color, Color::White);
+        assert_eq!(promoted.piece_type, PieceType::Queen);
     }
 }

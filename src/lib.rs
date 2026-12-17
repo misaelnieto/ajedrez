@@ -432,6 +432,15 @@ impl fmt::Display for Square {
     }
 }
 
+/// The castling rights of a chess board as recorded by a FEN string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CastlingRights {
+    pub white_kingside: bool,
+    pub white_queenside: bool,
+    pub black_kingside: bool,
+    pub black_queenside: bool,
+}
+
 /// A structure that states the castling availability of a chess board.
 pub struct CastlingStatus {
     /// White player can castle **kingside**
@@ -447,6 +456,7 @@ pub struct CastlingStatus {
     pub check_empty_rows: bool,
 }
 
+#[derive(Clone)]
 pub struct ChessBoard {
     squares: [[Square; BOARD_SIZE]; BOARD_SIZE],
     /// Active Color: The next field indicates whose turn it is to move. "w" means it is White's
@@ -463,6 +473,9 @@ pub struct ChessBoard {
     /// square is noted here. It's recorded using algebraic notation (e.g., "e3").
     /// If there's no en passant target square, this is represented by a dash "-".
     pub passant_square: Option<Square>,
+    /// Castling rights as provided by the FEN string. They are cleared as the
+    /// relevant king/rook moves or is captured.
+    pub castling_rights: CastlingRights,
 
     /// Highlight specific squares. Useful for printing. (Move later to a display layer?)
     pub highlighted: HashMap<(usize, usize), Color>,
@@ -549,6 +562,7 @@ pub struct Move {
     pub from: (usize, usize),
     pub to: (usize, usize),
     pub castling: bool,
+    pub promotion: Option<PieceType>,
 }
 
 impl Move {
@@ -558,6 +572,17 @@ impl Move {
             from,
             to,
             castling: false,
+            promotion: None,
+        }
+    }
+
+    /// Creates a pawn promotion move.
+    pub fn new_promotion(from: (usize, usize), to: (usize, usize), promotion: PieceType) -> Self {
+        Move {
+            from,
+            to,
+            castling: false,
+            promotion: Some(promotion),
         }
     }
 }
@@ -576,6 +601,8 @@ pub enum ChessMoveError {
     CastlingForbidden,
     WrongPieceColor,
     TooManyPossibleMoves,
+    InvalidMove,
+    InvalidPromotion,
 }
 
 impl FromStr for Move {
@@ -608,6 +635,7 @@ impl FromStr for Move {
                 (sb[2] - FILE_BASE_U8) as usize,
             ),
             castling: false,
+            promotion: None,
         };
         if mov.from == mov.to {
             return Err(ParseError::UselessMove);
@@ -619,8 +647,9 @@ impl FromStr for Move {
 impl ChessBoard {
     pub fn new() -> Self {
         let mut squares = [[Square::default(); BOARD_SIZE]; BOARD_SIZE];
-        // Each square obj knows it's location
-        for (row, rank) in BOARD_SIZE_RANGE_1.enumerate() {
+        // Each square obj knows its location (row 0 is rank 8, row 7 is rank 1)
+        for row in BOARD_SIZE_RANGE_0 {
+            let rank = BOARD_SIZE - row;
             for (col, file) in FILE_CHAR_RANGE.enumerate() {
                 squares[row][col] = Square {
                     piece: None,
@@ -637,6 +666,7 @@ impl ChessBoard {
             full_moves: 0,
             half_moves: 0,
             passant_square: None,
+            castling_rights: CastlingRights::default(),
             highlighted: HashMap::new(),
         }
     }
@@ -650,8 +680,7 @@ impl ChessBoard {
     ) -> &mut ChessBoard {
         let index_rank = rank_to_index(rank);
         let index_file = c_file_to_index(file);
-        self.squares[index_rank][index_file].piece = Some(Piece::new(color, piece_type));
-        self
+        self.set_piece_0(index_rank, index_file, Some(Piece::new(color, piece_type)))
     }
 
     /// Sets the piece at the specified square using zero-based-index row and col
@@ -664,7 +693,61 @@ impl ChessBoard {
     /// ```
     pub fn set_piece_0(&mut self, row: usize, col: usize, piece: Option<Piece>) -> &mut ChessBoard {
         self.squares[row][col].piece = piece;
+        self.sync_castling_right_for_square(row, col, piece);
         self
+    }
+
+    fn sync_castling_right_for_square(&mut self, row: usize, col: usize, piece: Option<Piece>) {
+        let unmoved = piece.is_some_and(|p| p.moves == 0);
+        match (row, col) {
+            (7, 4) => {
+                let has_king =
+                    unmoved && piece.is_some_and(|p| p.color == White && p.piece_type == King);
+                self.castling_rights.white_kingside = has_king;
+                self.castling_rights.white_queenside = has_king;
+            }
+            (0, 4) => {
+                let has_king =
+                    unmoved && piece.is_some_and(|p| p.color == Black && p.piece_type == King);
+                self.castling_rights.black_kingside = has_king;
+                self.castling_rights.black_queenside = has_king;
+            }
+            (7, 0) => {
+                self.castling_rights.white_queenside =
+                    unmoved && piece.is_some_and(|p| p.color == White && p.piece_type == Rook);
+            }
+            (7, 7) => {
+                self.castling_rights.white_kingside =
+                    unmoved && piece.is_some_and(|p| p.color == White && p.piece_type == Rook);
+            }
+            (0, 0) => {
+                self.castling_rights.black_queenside =
+                    unmoved && piece.is_some_and(|p| p.color == Black && p.piece_type == Rook);
+            }
+            (0, 7) => {
+                self.castling_rights.black_kingside =
+                    unmoved && piece.is_some_and(|p| p.color == Black && p.piece_type == Rook);
+            }
+            _ => {}
+        }
+    }
+
+    fn revoke_castling_rights_for_square(&mut self, position: (usize, usize)) {
+        match position {
+            (7, 4) => {
+                self.castling_rights.white_kingside = false;
+                self.castling_rights.white_queenside = false;
+            }
+            (0, 4) => {
+                self.castling_rights.black_kingside = false;
+                self.castling_rights.black_queenside = false;
+            }
+            (7, 0) => self.castling_rights.white_queenside = false,
+            (7, 7) => self.castling_rights.white_kingside = false,
+            (0, 0) => self.castling_rights.black_queenside = false,
+            (0, 7) => self.castling_rights.black_kingside = false,
+            _ => {}
+        }
     }
 
     /// Gets the piece at the specified square using zero-based-index row and col
@@ -849,18 +932,17 @@ impl ChessBoard {
     }
 
     pub fn get_castling_as_string(&self) -> String {
-        let castling = self.get_castling(false);
         let mut s = String::new();
-        if castling.white_kingside {
+        if self.castling_rights.white_kingside {
             s.push('K');
         }
-        if castling.white_queenside {
+        if self.castling_rights.white_queenside {
             s.push('Q');
         }
-        if castling.black_kingside {
+        if self.castling_rights.black_kingside {
             s.push('k');
         }
-        if castling.black_queenside {
+        if self.castling_rights.black_queenside {
             s.push('q');
         }
         if s.is_empty() {
@@ -931,10 +1013,54 @@ impl ChessBoard {
         b.push_str("    0   1   2   3   4   5   6   7\n");
         b
     }
+    fn push_pawn_move(
+        moves: &mut Vec<Move>,
+        from: (usize, usize),
+        to: (usize, usize),
+        promotion_row: usize,
+    ) {
+        if to.0 == promotion_row {
+            for promotion in [Queen, Rook, Bishop, Knight] {
+                moves.push(Move {
+                    from,
+                    to,
+                    castling: false,
+                    promotion: Some(promotion),
+                });
+            }
+        } else {
+            moves.push(Move {
+                from,
+                to,
+                castling: false,
+                promotion: None,
+            });
+        }
+    }
+
+    fn is_en_passant_target(&self, position: (usize, usize)) -> bool {
+        self.passant_square
+            .is_some_and(|sq| (sq.row, sq.col) == position)
+    }
+
+    fn has_enemy_pawn_for_en_passant(
+        &self,
+        from: (usize, usize),
+        capture_col: usize,
+        pawn_color: Color,
+    ) -> bool {
+        self.squares[from.0][capture_col]
+            .piece
+            .is_some_and(|p| p.piece_type == Pawn && p.color == pawn_color.inverse())
+    }
+
     // Moves system
     pub fn generate_intrinsic_pawn_moves(&self, position: (usize, usize)) -> Vec<Move> {
         let mut moves = Vec::new();
         let (x, y) = position;
+        if x >= BOARD_SIZE || y >= BOARD_SIZE {
+            return moves;
+        }
 
         // Get the pawn at the current position
         let pawn = match self.squares[x][y].piece {
@@ -948,62 +1074,87 @@ impl ChessBoard {
         }
 
         // Determine the direction depending on the pawn's color
-        let mut direction: isize = if pawn.color == Color::White { -1 } else { 1 };
+        let direction: isize = if pawn.color == Color::White { -1 } else { 1 };
+        let promotion_row = if pawn.color == Color::White { 0 } else { 7 };
 
         // Can only move forward within the RANK range
-        let mut fwd = (x as isize + direction) as usize;
-        if BOARD_SIZE_RANGE_0.contains(&fwd) {
+        let fwd_i = x as isize + direction;
+        if fwd_i >= 0 && (fwd_i as usize) < BOARD_SIZE {
+            let fwd = fwd_i as usize;
             if self.squares[fwd][y].is_empty() {
-                moves.push(Move {
-                    from: position,
-                    to: (fwd, y),
-                    castling: false,
-                });
+                Self::push_pawn_move(&mut moves, position, (fwd, y), promotion_row);
             }
 
-            // Capture diagonally, to the left, except for first file/column
-            if (y as isize - 1) > 0 {
+            // Capture diagonally to the left (including the a-file)
+            if y > 0 {
                 let left = y - 1;
-                if BOARD_SIZE_RANGE_0.contains(&left) && !self.squares[fwd][left].is_empty() {
-                    moves.push(Move {
-                        from: position,
-                        to: (fwd, left),
-                        castling: false,
-                    });
+                match self.squares[fwd][left].piece {
+                    Some(target) if target.color != pawn.color => {
+                        Self::push_pawn_move(&mut moves, position, (fwd, left), promotion_row);
+                    }
+                    Some(_) => {}
+                    None => {
+                        if self.is_en_passant_target((fwd, left))
+                            && self.has_enemy_pawn_for_en_passant(position, left, pawn.color)
+                        {
+                            moves.push(Move {
+                                from: position,
+                                to: (fwd, left),
+                                castling: false,
+                                promotion: None,
+                            });
+                        }
+                    }
                 }
             }
 
-            // Capture diagonally, to the right, except for last file/column
+            // Capture diagonally to the right except for last file/column
             let right = y + 1;
-            if BOARD_SIZE_RANGE_0.contains(&right) && !self.squares[fwd][right].is_empty() {
-                moves.push(Move {
-                    from: position,
-                    to: (fwd, right),
-                    castling: false,
-                });
+            if right < BOARD_SIZE {
+                match self.squares[fwd][right].piece {
+                    Some(target) if target.color != pawn.color => {
+                        Self::push_pawn_move(&mut moves, position, (fwd, right), promotion_row);
+                    }
+                    Some(_) => {}
+                    None => {
+                        if self.is_en_passant_target((fwd, right))
+                            && self.has_enemy_pawn_for_en_passant(position, right, pawn.color)
+                        {
+                            moves.push(Move {
+                                from: position,
+                                to: (fwd, right),
+                                castling: false,
+                                promotion: None,
+                            });
+                        }
+                    }
+                }
             }
         }
 
-        // Initial two-square move
-        // Make sure to check the pawn is in the initial position and
-        // there's no piece two squares ahead.
+        // Initial two-square move: the pawn must be unmoved and both the
+        // intermediate and destination squares must be empty.
         let initial_position = match pawn.color {
             Color::White => x == 6,
             Color::Black => x == 1,
         };
-        if initial_position {
-            direction *= 2;
-            fwd = (x as isize + direction) as usize;
-            if self.squares[x][y].piece.unwrap().moves == 0 && self.squares[fwd][y].is_empty() {
+        if initial_position && pawn.moves == 0 {
+            let one = (x as isize + direction) as usize;
+            let two = (x as isize + 2 * direction) as usize;
+            if one < BOARD_SIZE
+                && two < BOARD_SIZE
+                && self.squares[one][y].is_empty()
+                && self.squares[two][y].is_empty()
+            {
                 moves.push(Move {
                     from: position,
-                    to: (fwd, y),
+                    to: (two, y),
                     castling: false,
+                    promotion: None,
                 });
             }
         }
 
-        // TODO: en passant
         moves
     }
 
@@ -1053,6 +1204,7 @@ impl ChessBoard {
                     from: position,
                     to: (new_x as usize, new_y as usize),
                     castling: false,
+                    promotion: None,
                 });
             }
         }
@@ -1099,6 +1251,7 @@ impl ChessBoard {
                                 from: position,
                                 to: current_position,
                                 castling: false,
+                                promotion: None,
                             });
                         }
                         break; // Stop moving in this direction whether a piece was captured or it's blocked
@@ -1109,6 +1262,7 @@ impl ChessBoard {
                             from: position,
                             to: current_position,
                             castling: false,
+                            promotion: None,
                         });
                     }
                 }
@@ -1155,6 +1309,7 @@ impl ChessBoard {
                                 from: position,
                                 to: (x, y),
                                 castling: false,
+                                promotion: None,
                             });
                         }
                         // Whether it's a capture or not, the rook can't move past this piece
@@ -1166,6 +1321,7 @@ impl ChessBoard {
                             from: position,
                             to: (x, y),
                             castling: false,
+                            promotion: None,
                         });
                     }
                 }
@@ -1220,6 +1376,7 @@ impl ChessBoard {
                                 from: position,
                                 to: (new_x as usize, new_y as usize),
                                 castling: false,
+                                promotion: None,
                             });
                         }
                         // Otherwise, the king cannot move into a square occupied by an allied piece
@@ -1230,6 +1387,7 @@ impl ChessBoard {
                             from: position,
                             to: (new_x as usize, new_y as usize),
                             castling: false,
+                            promotion: None,
                         });
                     }
                 }
@@ -1290,6 +1448,7 @@ impl ChessBoard {
                                 from: position,
                                 to: (x, y),
                                 castling: false,
+                                promotion: None,
                             });
                         }
                         // Since a piece is on this square, the queen cannot move past; break the loop
@@ -1301,6 +1460,7 @@ impl ChessBoard {
                             from: position,
                             to: (x, y),
                             castling: false,
+                            promotion: None,
                         });
                     }
                 }
@@ -1312,17 +1472,19 @@ impl ChessBoard {
 
     /// Generates the set of possible moves for a given position with the most basic constraints.
     pub fn generate_intrinsic_moves(&self, position: (usize, usize)) -> Vec<Move> {
-        match self.squares[position.0][position.1]
-            .piece
-            .unwrap()
-            .piece_type
-        {
-            Pawn => self.generate_intrinsic_pawn_moves(position),
-            Knight => self.generate_intrinsic_knight_moves(position),
-            Bishop => self.generate_intrinsic_bishop_moves(position),
-            Rook => self.generate_intrinsic_rook_moves(position),
-            King => self.generate_intrinsic_king_moves(position),
-            Queen => self.generate_intrinsic_queen_moves(position),
+        if position.0 >= BOARD_SIZE || position.1 >= BOARD_SIZE {
+            return Vec::new();
+        }
+        match self.squares[position.0][position.1].piece {
+            Some(piece) => match piece.piece_type {
+                Pawn => self.generate_intrinsic_pawn_moves(position),
+                Knight => self.generate_intrinsic_knight_moves(position),
+                Bishop => self.generate_intrinsic_bishop_moves(position),
+                Rook => self.generate_intrinsic_rook_moves(position),
+                King => self.generate_intrinsic_king_moves(position),
+                Queen => self.generate_intrinsic_queen_moves(position),
+            },
+            None => Vec::new(),
         }
     }
 
@@ -1345,21 +1507,121 @@ impl ChessBoard {
         None
     }
 
+    /// Returns true if `position` is attacked by any piece of `by_color`.
+    ///
+    /// This uses real attack geometry (for example, pawns only attack
+    /// diagonally) and is used for check detection and castling legality.
+    pub fn is_square_attacked(&self, position: (usize, usize), by_color: Color) -> bool {
+        let (row, col) = position;
+        if row >= BOARD_SIZE || col >= BOARD_SIZE {
+            return false;
+        }
+
+        // Pawn attacks: look one row behind the target from the attacker's
+        // perspective.
+        let pawn_row = match by_color {
+            White => row as isize + 1,
+            Black => row as isize - 1,
+        };
+        if pawn_row >= 0 && (pawn_row as usize) < BOARD_SIZE {
+            for dc in [-1isize, 1] {
+                let pawn_col = col as isize + dc;
+                if pawn_col >= 0 && (pawn_col as usize) < BOARD_SIZE {
+                    if let Some(piece) = self.squares[pawn_row as usize][pawn_col as usize].piece {
+                        if piece.color == by_color && piece.piece_type == Pawn {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Knight attacks.
+        for (dr, dc) in [
+            (-2isize, -1isize),
+            (-2, 1),
+            (-1, -2),
+            (-1, 2),
+            (1, -2),
+            (1, 2),
+            (2, -1),
+            (2, 1),
+        ] {
+            let r = row as isize + dr;
+            let c = col as isize + dc;
+            if r >= 0 && (r as usize) < BOARD_SIZE && c >= 0 && (c as usize) < BOARD_SIZE {
+                if let Some(piece) = self.squares[r as usize][c as usize].piece {
+                    if piece.color == by_color && piece.piece_type == Knight {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // King attacks.
+        for dr in -1isize..=1 {
+            for dc in -1isize..=1 {
+                if dr == 0 && dc == 0 {
+                    continue;
+                }
+                let r = row as isize + dr;
+                let c = col as isize + dc;
+                if r >= 0 && (r as usize) < BOARD_SIZE && c >= 0 && (c as usize) < BOARD_SIZE {
+                    if let Some(piece) = self.squares[r as usize][c as usize].piece {
+                        if piece.color == by_color && piece.piece_type == King {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Orthogonal sliding attacks (rook/queen).
+        for (dr, dc) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+            let mut r = row as isize + dr;
+            let mut c = col as isize + dc;
+            while r >= 0 && (r as usize) < BOARD_SIZE && c >= 0 && (c as usize) < BOARD_SIZE {
+                if let Some(piece) = self.squares[r as usize][c as usize].piece {
+                    if piece.color == by_color
+                        && (piece.piece_type == Rook || piece.piece_type == Queen)
+                    {
+                        return true;
+                    }
+                    break;
+                }
+                r += dr;
+                c += dc;
+            }
+        }
+
+        // Diagonal sliding attacks (bishop/queen).
+        for (dr, dc) in [(-1isize, -1isize), (-1, 1), (1, -1), (1, 1)] {
+            let mut r = row as isize + dr;
+            let mut c = col as isize + dc;
+            while r >= 0 && (r as usize) < BOARD_SIZE && c >= 0 && (c as usize) < BOARD_SIZE {
+                if let Some(piece) = self.squares[r as usize][c as usize].piece {
+                    if piece.color == by_color
+                        && (piece.piece_type == Bishop || piece.piece_type == Queen)
+                    {
+                        return true;
+                    }
+                    break;
+                }
+                r += dr;
+                c += dc;
+            }
+        }
+
+        false
+    }
+
     /// Returns a set of all targeted squares by all the pieces of the provided color
     pub fn targeted_squares(&self, color: Color) -> BTreeSet<(usize, usize)> {
         let mut squares = BTreeSet::new();
-        // Loop over all squares of the board to find opponent pieces
         for i in 0..BOARD_SIZE {
             for j in 0..BOARD_SIZE {
-                if let Some(piece) = self.squares[i][j].piece {
-                    if piece.color == color {
-                        // Generate moves for this piece
-                        for m in self.generate_intrinsic_moves((i, j)) {
-                            // A move that directly targets king's position
-                            // or a move that targets the boundaries of the king
-                            squares.insert(m.to);
-                        }
-                    }
+                if self.is_square_attacked((i, j), color) {
+                    squares.insert((i, j));
                 }
             }
         }
@@ -1394,82 +1656,193 @@ impl ChessBoard {
         None
     }
 
+    /// Generates all legal moves for the piece at `position`, filtering out
+    /// pseudo-legal moves that would leave the mover's king in check.
+    pub fn generate_legal_moves(&self, position: (usize, usize)) -> Vec<Move> {
+        let piece = match self.get_piece_0(position.0, position.1) {
+            Some(piece) => piece,
+            None => return Vec::new(),
+        };
+
+        let mut candidates = self.generate_intrinsic_moves(position);
+        if piece.piece_type == King {
+            if self.can_castle(piece.color, ChessMove::CastleKingside, true) {
+                candidates.push(Move {
+                    from: position,
+                    to: (position.0, 6),
+                    castling: true,
+                    promotion: None,
+                });
+            }
+            if self.can_castle(piece.color, ChessMove::CastleQueenside, true) {
+                candidates.push(Move {
+                    from: position,
+                    to: (position.0, 2),
+                    castling: true,
+                    promotion: None,
+                });
+            }
+        }
+
+        candidates
+            .into_iter()
+            .filter(|mov| self.is_move_king_safe(mov))
+            .collect()
+    }
+
+    fn is_move_king_safe(&self, mov: &Move) -> bool {
+        if mov.castling {
+            // Castling legality (including squares passed through/landing on)
+            // is validated by `can_castle`.
+            return true;
+        }
+        let moving_piece = match self.get_piece_0(mov.from.0, mov.from.1) {
+            Some(piece) => piece,
+            None => return false,
+        };
+        let mut simulated = self.clone();
+        simulated.apply_move_unchecked(*mov);
+        match simulated.find_king(moving_piece.color) {
+            Some((row, col)) => !simulated
+                .is_square_attacked((row as usize, col as usize), moving_piece.color.inverse()),
+            None => true,
+        }
+    }
+
     /// Generates a set of King moves, i.e. intrinsic moves minus the squares where the king can be
     /// captured. If the resulting set is empty, we can conclude the king is in full check mate and
     /// the game is over.
     pub fn generate_constrained_king_moves(&mut self, position: (usize, usize)) -> Vec<Move> {
-        let mut moves = Vec::new();
-        if let Some(king) = self.squares[position.0][position.1].piece {
-            // Ensure that the piece is a king
-            if king.piece_type == PieceType::King {
-                let intrinsic = self
-                    .generate_intrinsic_king_moves(position)
-                    .iter()
-                    .map(|mov| mov.to)
-                    .collect::<BTreeSet<(usize, usize)>>();
-                let targeted = self.targeted_squares(Color::Black);
-                let constrained = intrinsic
-                    .difference(&targeted)
-                    .cloned()
-                    .collect::<Vec<(usize, usize)>>();
-                for pos in constrained {
-                    moves.push(Move {
-                        from: position,
-                        to: pos,
-                        castling: false,
-                    });
-                }
-
-                // if we still have moves left, remove the ones that would set the king into checkmate
-                let moves_copy = moves.clone();
-                moves.clear();
-                if !moves_copy.is_empty() {
-                    for m in moves_copy {
-                        // Move the king to the new possible position
-                        self.squares[m.from.0][m.from.1].piece = None;
-                        self.squares[m.to.0][m.to.1].piece = Some(king);
-
-                        // If the king is not in check, it is a good move
-                        let targeted = self.targeted_squares(Color::Black);
-                        if !targeted.contains(&position) {
-                            moves.push(m);
-                        }
-                        // Return the king to it's original position
-                        self.squares[m.to.0][m.to.1].piece = None;
-                        self.squares[m.from.0][m.from.1].piece = Some(king);
-                    }
-                }
-
-                if self.can_castle(king.color, ChessMove::CastleKingside, false) {
-                    moves.push(Move {
-                        from: position,
-                        to: (position.0, 6),
-                        castling: true,
-                    })
-                }
-                if self.can_castle(king.color, CastleQueenside, false) {
-                    moves.push(Move {
-                        from: position,
-                        to: (position.0, 2),
-                        castling: true,
-                    })
-                }
-            }
+        if self
+            .get_piece_0(position.0, position.1)
+            .is_some_and(|piece| piece.piece_type == PieceType::King)
+        {
+            self.generate_legal_moves(position)
+        } else {
+            Vec::new()
         }
-
-        moves
     }
 
     /// A function that determines if the king is in check at the current position
     pub fn is_king_in_check(&self, position: (usize, usize)) -> bool {
-        if let Some(king) = self.squares[position.0][position.1].piece {
-            // Ensure that the piece is a king
+        if let Some(king) = self.get_piece_0(position.0, position.1) {
             if king.piece_type == PieceType::King {
-                let targeted = self.targeted_squares(king.color.inverse());
-                return targeted.contains(&position);
+                return self.is_square_attacked(position, king.color.inverse());
             }
         }
-        false // The king is not in check.
+        false
+    }
+
+    fn find_matching_legal_move(&self, mov: Move) -> Option<Move> {
+        for candidate in self.generate_legal_moves(mov.from) {
+            if candidate.to != mov.to {
+                continue;
+            }
+            if mov.castling && !candidate.castling {
+                continue;
+            }
+            match (candidate.promotion, mov.promotion) {
+                (Some(candidate_promotion), Some(requested)) => {
+                    if candidate_promotion != requested {
+                        continue;
+                    }
+                }
+                (Some(candidate_promotion), None) => {
+                    if candidate_promotion != Queen {
+                        continue;
+                    }
+                }
+                (None, Some(_)) => continue,
+                (None, None) => {}
+            }
+            return Some(candidate);
+        }
+        None
+    }
+
+    /// Applies a move without verifying its legality. Used after validation and
+    /// on cloned boards when checking whether a move leaves the king in check.
+    fn apply_move_unchecked(&mut self, mov: Move) -> String {
+        let (from_x, from_y) = mov.from;
+        let (to_x, to_y) = mov.to;
+        let moving_piece = self.squares[from_x][from_y].piece.unwrap();
+        let is_en_passant_capture = moving_piece.piece_type == Pawn
+            && from_y != to_y
+            && self.squares[to_x][to_y].is_empty();
+        let captured_piece = if is_en_passant_capture {
+            self.squares[from_x][to_y].piece
+        } else {
+            self.squares[to_x][to_y].piece
+        };
+
+        let mut action_str = if let Some(captured) = captured_piece {
+            if is_en_passant_capture {
+                format!(
+                    "{:?} at ({}, {}) captures {:?} at ({}, {}) en passant",
+                    moving_piece.piece_type, from_x, from_y, captured.piece_type, from_x, to_y
+                )
+            } else {
+                format!(
+                    "{:?} at ({}, {}) captures {:?} at ({}, {})",
+                    moving_piece.piece_type, from_x, from_y, captured.piece_type, to_x, to_y
+                )
+            }
+        } else {
+            format!(
+                "{:?} at ({}, {}) moves to ({}, {})",
+                moving_piece.piece_type, from_x, from_y, to_x, to_y
+            )
+        };
+
+        let promotion = if moving_piece.piece_type == Pawn && (to_x == 0 || to_x == BOARD_SIZE - 1)
+        {
+            Some(mov.promotion.unwrap_or(Queen))
+        } else {
+            None
+        };
+        if let Some(promotion_piece) = promotion {
+            action_str.push_str(&format!(" and promotes to {promotion_piece:?}"));
+        }
+
+        if is_en_passant_capture {
+            self.squares[from_x][to_y].piece = None;
+        }
+        self.squares[from_x][from_y].piece = None;
+        let mut piece = moving_piece;
+        piece.moves += 1;
+        if let Some(promotion_piece) = promotion {
+            piece.piece_type = promotion_piece;
+        }
+        self.squares[to_x][to_y].piece = Some(piece);
+
+        if moving_piece.piece_type == Pawn || captured_piece.is_some() {
+            self.half_moves = 0;
+        } else {
+            self.half_moves += 1;
+        }
+
+        let is_double_pawn_push =
+            moving_piece.piece_type == Pawn && (from_x as isize - to_x as isize).abs() == 2;
+        self.passant_square = if is_double_pawn_push {
+            let middle_row = (from_x + to_x) / 2;
+            Some(self.squares[middle_row][to_y])
+        } else {
+            None
+        };
+
+        self.revoke_castling_rights_for_square(mov.from);
+        self.revoke_castling_rights_for_square(mov.to);
+
+        if moving_piece.color == White {
+            self.highlighted.clear();
+        } else {
+            self.full_moves += 1;
+        }
+        self.highlighted.insert(mov.from, moving_piece.color);
+        self.highlighted.insert(mov.to, moving_piece.color);
+        self.active_color = self.active_color.inverse();
+
+        action_str
     }
 
     /// Moves the piece and increments the movements counter
@@ -1484,58 +1857,40 @@ impl ChessBoard {
         }
 
         // Ensure the start piece is not missing
-        if self.squares[from_x][from_y].is_empty() {
-            return Err(ChessMoveError::StartPieceMissing);
-        }
+        let piece = match self.squares[from_x][from_y].piece {
+            Some(piece) => piece,
+            None => return Err(ChessMoveError::StartPieceMissing),
+        };
 
         // Whose turn is it?
-        let piece = self.squares[from_x][from_y].piece.unwrap();
         if piece.color != self.active_color {
             return Err(ChessMoveError::WrongPieceColor);
         }
 
-        // Do we have capture?
-        let action_str = if !self.squares[to_x][to_y].is_empty() {
-            format!(
-                "{:?} at ({}, {}) captures {:?} at ({}, {})",
-                self.squares[from_x][from_y].piece.unwrap().piece_type,
-                from_x,
-                from_y,
-                self.squares[to_x][to_y].piece.unwrap().piece_type,
-                to_x,
-                to_y
-            )
-        } else {
-            format!(
-                "{:?} at ({}, {}) moves to ({}, {})",
-                self.squares[from_x][from_y].piece.unwrap().piece_type,
-                from_x,
-                from_y,
-                to_x,
-                to_y
-            )
-        };
-
-        // Now move the piece
-        self.squares[to_x][to_y].piece = self.squares[from_x][from_y].piece;
-        self.squares[to_x][to_y].piece.unwrap().moves += 1;
-        self.squares[from_x][from_y].piece = None;
-
-        if self.squares[to_x][to_y].piece.unwrap().color == White {
-            // Clear highlighted squares
-            self.highlighted.clear();
-        } else {
-            // Increment full move only after the black moves
-            self.full_moves += 1;
+        if let Some(promotion) = mov.promotion {
+            if !matches!(promotion, Queen | Rook | Bishop | Knight) {
+                return Err(ChessMoveError::InvalidPromotion);
+            }
+            if piece.piece_type != Pawn {
+                return Err(ChessMoveError::InvalidPromotion);
+            }
         }
 
-        // Highlight the involved squares
-        self.highlighted.insert((from_x, from_y), self.active_color);
-        self.highlighted.insert((to_x, to_y), self.active_color);
+        let candidate = match self.find_matching_legal_move(mov) {
+            Some(candidate) => candidate,
+            None => return Err(ChessMoveError::InvalidMove),
+        };
 
-        // Set the next active color
-        self.active_color = self.active_color.inverse();
-        Ok(action_str)
+        if candidate.castling {
+            let castle_type = if candidate.to.1 == 6 {
+                CastleKingside
+            } else {
+                CastleQueenside
+            };
+            return self.castle(piece.color, castle_type);
+        }
+
+        Ok(self.apply_move_unchecked(candidate))
     }
 
     /// Analyzes the board to tell if the king at the given position can castle
@@ -1567,10 +1922,22 @@ impl ChessBoard {
         let row = if color == Color::Black { 0 } else { 7 };
         let rook_col: usize;
         let empty_squares: Vec<(usize, usize)>;
+        let king_path: Vec<(usize, usize)>;
+        let has_right = match (color, castle_type) {
+            (White, ChessMove::CastleKingside) => self.castling_rights.white_kingside,
+            (White, ChessMove::CastleQueenside) => self.castling_rights.white_queenside,
+            (Black, ChessMove::CastleKingside) => self.castling_rights.black_kingside,
+            (Black, ChessMove::CastleQueenside) => self.castling_rights.black_queenside,
+            _ => return false,
+        };
+        if !has_right {
+            return false;
+        }
         match castle_type {
             ChessMove::CastleKingside => {
                 rook_col = DEFAULT_KINGSIDE_ROOK_COL;
                 empty_squares = vec![(row, DEFAULT_KING_COL + 1), (row, DEFAULT_KING_COL + 2)];
+                king_path = vec![(row, DEFAULT_KING_COL + 1), (row, DEFAULT_KING_COL + 2)];
             }
             CastleQueenside => {
                 rook_col = DEFAULT_QUEENSIDE_ROOK_COL;
@@ -1579,6 +1946,9 @@ impl ChessBoard {
                     (row, DEFAULT_KING_COL - 2),
                     (row, DEFAULT_KING_COL - 3),
                 ];
+                // Only the squares the king passes through/lands on matter for
+                // attack checks (b1/b8 may be attacked without preventing castling).
+                king_path = vec![(row, DEFAULT_KING_COL - 1), (row, DEFAULT_KING_COL - 2)];
             }
             _ => return false,
         }
@@ -1587,20 +1957,23 @@ impl ChessBoard {
             self.squares[row][DEFAULT_KING_COL].piece,
             self.squares[row][rook_col].piece,
         ) {
-            let targeted = self.targeted_squares(king.color.inverse());
-            // Ensure that the pieces are the right type ...
-            return king.piece_type == PieceType::King && rook.piece_type == Rook
-                // ... and color
-                && rook.color == color && king.color == color
-                // ... the king and the kingside rook haven't moved
-                && king.moves == 0 && rook.moves == 0
-                // ... the squares between them are empty,
-                && if check_empty_squares {
-                empty_squares.iter().all(|p| self.squares[p.0][p.1].is_empty())
-            } else { true }
+            let targeted = self.targeted_squares(color.inverse());
+            // Ensure that the pieces are the right type and color ...
+            return king.piece_type == PieceType::King
+                && rook.piece_type == Rook
+                && rook.color == color
+                && king.color == color
+                // ... neither has moved
+                && king.moves == 0
+                && rook.moves == 0
+                // ... the squares between them are empty
+                && (!check_empty_squares
+                    || empty_squares
+                        .iter()
+                        .all(|p| self.squares[p.0][p.1].is_empty()))
+                // ... the king is not in check and does not pass through/land on check
                 && !targeted.contains(&(row, DEFAULT_KING_COL))
-                //  ... doesn't move through check, and isn't castling into check.
-                && ! empty_squares.iter().any(|p| targeted.contains(p));
+                && !king_path.iter().any(|p| targeted.contains(p));
         }
         false
     }
@@ -1611,6 +1984,10 @@ impl ChessBoard {
         color: Color,
         castle_type: ChessMove,
     ) -> Result<String, ChessMoveError> {
+        if color != self.active_color {
+            return Err(ChessMoveError::WrongPieceColor);
+        }
+
         let row = match color {
             White => 7,
             Black => 0,
@@ -1637,7 +2014,7 @@ impl ChessBoard {
             }
         };
 
-        if self.can_castle(color, castle_type, false) {
+        if self.can_castle(color, castle_type, true) {
             let mut king = self.squares[row][king_col].piece.unwrap();
             king.moves += 1;
             let mut rook = self.squares[row][rook_col].piece.unwrap();
@@ -1646,6 +2023,10 @@ impl ChessBoard {
             self.squares[row][nw_king_col].piece = Some(king);
             self.squares[row][rook_col].piece = None;
             self.squares[row][nw_rook_col].piece = Some(rook);
+
+            self.revoke_castling_rights_for_square((row, king_col));
+            self.half_moves += 1;
+            self.passant_square = None;
 
             if color == White {
                 // Clear highlighted squares

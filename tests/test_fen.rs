@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
-    use ajedrez::{BoardAsFEN, ChessBoard, Color, FENStringParsing, PieceType, INITIAL_FEN_BOARD};
+    use ajedrez::{
+        BoardAsFEN, ChessBoard, ChessMove, Color, FENStringParsing, PieceType, INITIAL_FEN_BOARD,
+    };
 
     #[test]
     fn test_board_parse_fen() {
@@ -117,5 +119,39 @@ mod tests {
 
         let fen = "8/8/2rbk3/3P4/8/8/8/8 w - - 0 0";
         assert_eq!(fen, fen.parse_fen().unwrap().as_fen());
+    }
+
+    #[test]
+    fn test_castling_rights_round_trip() {
+        for fen in [
+            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 0",
+            "r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 0",
+            "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 0",
+        ] {
+            let board = fen.parse_fen().unwrap();
+            assert_eq!(fen, board.as_fen());
+        }
+    }
+
+    #[test]
+    fn test_missing_castling_rights_are_honored() {
+        let board = "r3k2r/8/8/8/8/8/8/R3K2R w - - 0 0".parse_fen().unwrap();
+        assert!(!board.can_castle(Color::White, ChessMove::CastleKingside, true));
+        assert!(!board.can_castle(Color::White, ChessMove::CastleQueenside, true));
+        assert!(!board.can_castle(Color::Black, ChessMove::CastleKingside, true));
+        assert!(!board.can_castle(Color::Black, ChessMove::CastleQueenside, true));
+    }
+
+    #[test]
+    fn test_en_passant_square_round_trip() {
+        let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+        let board = fen.parse_fen().unwrap();
+        assert_eq!(
+            board
+                .passant_square
+                .map(|sq| format!("{}{}", sq.file, sq.rank)),
+            Some("e3".to_string())
+        );
+        assert_eq!(fen, board.as_fen());
     }
 }

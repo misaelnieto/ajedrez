@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ChessBoard::find_king` now returns the king position instead of always returning `None`.
 - PGN `game_result` parsing previously read from an empty pair and always produced an empty string; it now uses the parsed node text.
 - Broken doctest examples for FEN parsing and check detection.
+- King check detection now uses the correct attacking color, and constrained king move generation correctly filters black king moves against white attacks.
+- Pawn move generation now handles a-file captures, own-piece captures, blocked double steps, en passant, and all promotion choices.
+- `move_piece` now validates full legality (including pinned pieces and self-check) and updates halfmove counters, en passant targets, castling rights, and promotions.
+- FEN parsing/emitting now honors and clears castling rights and emits en passant target squares as algebraic coordinates.
+- PGN parsing now handles promotions, numeric disambiguation, and legal move inference without panicking or `todo!`.
+- WASM `legal_moves` now uses the engine's full legal move generator.
 
 ### Removed
 
