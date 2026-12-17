@@ -99,13 +99,13 @@
 
 // Copyright ⓒ 2023-2025 Noe Nieto
 
-
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
 use std::str::FromStr;
 use thiserror::Error;
 
+#[cfg(feature = "color")]
 use colored::Colorize;
 
 pub use crate::fen::{BoardAsFEN, FENStringParsing, INITIAL_FEN_BOARD};
@@ -902,19 +902,44 @@ impl ChessBoard {
             for col in BOARD_SIZE_RANGE_0 {
                 let token = match self.squares[row][col].piece {
                     Some(piece) => {
-                        if piece.color == White {
-                            piece.to_unicode_symbol().to_string().yellow()
-                        } else {
-                            piece.to_unicode_symbol().to_string().blue()
+                        #[cfg(feature = "color")]
+                        {
+                            if piece.color == White {
+                                piece.to_unicode_symbol().to_string().yellow().to_string()
+                            } else {
+                                piece.to_unicode_symbol().to_string().blue().to_string()
+                            }
+                        }
+                        #[cfg(not(feature = "color"))]
+                        {
+                            piece.to_unicode_symbol().to_string()
                         }
                     }
-                    None => ' '.to_string().into(),
+                    None => "·".to_string(),
                 };
                 if self.highlighted.contains_key(&(row, col)) {
-                    if self.highlighted.get(&(row, col)).unwrap() == &White {
-                        b.push_str(&*format!(" {} │", token.black().on_yellow()));
-                    } else {
-                        b.push_str(&*format!(" {} │", token.black().on_blue()));
+                    #[cfg(feature = "color")]
+                    {
+                        let colored_token = match self.squares[row][col].piece {
+                            Some(piece) => {
+                                if piece.color == White {
+                                    piece.to_unicode_symbol().to_string().yellow()
+                                } else {
+                                    piece.to_unicode_symbol().to_string().blue()
+                                }
+                            }
+                            None => "·".to_string().into(),
+                        };
+                        if self.highlighted.get(&(row, col)).unwrap() == &White {
+                            b.push_str(&*format!(" {} │", colored_token.black().on_yellow()));
+                        } else {
+                            b.push_str(&*format!(" {} │", colored_token.black().on_blue()));
+                        }
+                    }
+                    #[cfg(not(feature = "color"))]
+                    {
+                        // No ANSI highlighting when color feature is disabled.
+                        b.push_str(&*format!(" {} │", token));
                     }
                 } else {
                     b.push_str(&*format!(" {} │", token));
@@ -929,7 +954,6 @@ impl ChessBoard {
         b.push_str("    0   1   2   3   4   5   6   7\n");
         b
     }
-
     // Moves system
     pub fn generate_intrinsic_pawn_moves(&self, position: (usize, usize)) -> Vec<Move> {
         let mut moves = Vec::new();

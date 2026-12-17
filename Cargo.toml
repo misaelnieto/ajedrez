@@ -15,8 +15,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 all-features = true
 
 [workspace]
+resolver = "3"
 members = [
-    "gui"
+    "gui",
+    "wasm"
 ]
 
 [workspace.package]
@@ -31,17 +33,17 @@ categories = ["game-engines"]
 # Not a public project yet
 publish = false
 
-[workspace.dependencies]
-ajedrez = { version = "0.0.1", path = "." }
-ajedrez_gui = { version = "0.0.1", path = "gui" }
-
 [badges]
 maintenance = { status = "experimental" }
+
+[features]
+default = ["color"]
+color = ["dep:colored"]
 
 [dependencies]
 pest = "2.7.6"
 regex = "1.10.2"
 pest_derive = "2.7.6"
 log = "0.4.20"
-colored = "2.1.0"
+colored = { version = "2.1.0", optional = true }
 thiserror = "2.0.12"

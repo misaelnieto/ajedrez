@@ -1,13 +1,13 @@
 mod board_widget {
-    use iced::{Border, Element, Length, Rectangle, Shadow, Size};
     use iced::advanced::layout::{Layout, Node};
-    use iced::advanced::{layout, renderer};
     use iced::advanced::renderer::Style;
     use iced::advanced::widget::{Tree, Widget};
-    use iced::Color;
+    use iced::advanced::{layout, renderer};
     use iced::mouse::Cursor;
+    use iced::Color;
+    use iced::{Border, Element, Length, Rectangle, Shadow, Size};
 
-    use ajedrez::{ChessBoard as AjedrezChessBoard};
+    use ajedrez::ChessBoard as AjedrezChessBoard;
 
     pub struct Board<'a> {
         board: &'a AjedrezChessBoard,
@@ -26,8 +26,8 @@ mod board_widget {
     }
 
     impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Board<'_>
-        where
-            Renderer: renderer::Renderer,
+    where
+        Renderer: renderer::Renderer,
     {
         fn size(&self) -> Size<Length> {
             Size {
@@ -36,39 +36,45 @@ mod board_widget {
             }
         }
 
-        fn layout(
-            &self,
-            _tree: &mut Tree,
-            _renderer: &Renderer,
-            _limits: &layout::Limits,
-        ) -> Node {
+        fn layout(&self, _tree: &mut Tree, _renderer: &Renderer, _limits: &layout::Limits) -> Node {
             Node::new(Size::new(self.width, self.height))
         }
 
-        fn draw(&self, _tree: &Tree, renderer: &mut Renderer, _theme: &Theme, _style: &Style, layout: Layout, _cursor: Cursor, _viewport: &Rectangle) {
+        fn draw(
+            &self,
+            _tree: &Tree,
+            renderer: &mut Renderer,
+            _theme: &Theme,
+            _style: &Style,
+            layout: Layout,
+            _cursor: Cursor,
+            _viewport: &Rectangle,
+        ) {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: layout.bounds(),
-                    border:  Border::default(),
-                    shadow:  Shadow::default(),
+                    border: Border::default(),
+                    shadow: Shadow::default(),
                 },
-                Color::BLACK
+                Color::BLACK,
             );
         }
     }
 
-    impl <'a, Message, Theme, Renderer> From<Board<'a>> for Element<'a, Message, Theme, Renderer> where Renderer: renderer::Renderer {
+    impl<'a, Message, Theme, Renderer> From<Board<'a>> for Element<'a, Message, Theme, Renderer>
+    where
+        Renderer: renderer::Renderer,
+    {
         fn from(board: Board) -> Element<Message, Theme, Renderer> {
             Element::new(board)
         }
-
     }
 }
 
-use iced::{Element, Error, Length, Sandbox, Settings};
-use iced::Alignment;
-use iced::widget::{column, container, text};
 use ajedrez::ChessBoard as AjedrezChessBoard;
+use iced::widget::{column, container, text};
+use iced::Alignment;
+use iced::{Element, Error, Length, Sandbox, Settings};
 
 #[derive(Debug, Clone, Copy)]
 enum Message {}
@@ -105,10 +111,10 @@ impl Sandbox for Chess {
             board_widget::Board::new(&self.board),
             text(format!("The chess status here ...")),
         ]
-            .padding(20)
-            .spacing(20)
-            .max_width(500)
-            .align_items(Alignment::Center);
+        .padding(20)
+        .spacing(20)
+        .max_width(500)
+        .align_items(Alignment::Center);
 
         container(content)
             .width(Length::Fill)
