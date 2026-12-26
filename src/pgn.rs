@@ -11,7 +11,9 @@ use pest::iterators::Pair;
 use pest::Parser;
 use pest_derive::Parser;
 
-use crate::{Color, Game, Move, MoveError, MoveKind, PieceKind, Position, PromotionPiece, Square};
+use crate::{
+    Color, Game, GameResult, Move, MoveError, MoveKind, PieceKind, Position, PromotionPiece, Square,
+};
 
 #[derive(Parser)]
 #[grammar = "pgn.pest"]
@@ -97,6 +99,8 @@ pub struct PGNGame<'a> {
     metadata: HashMap<String, String>,
     game_result: String,
     moves: Vec<Pair<'a, Rule>>,
+    comments: HashMap<usize, String>,
+    played: bool,
 }
 
 impl<'a> PGNGame<'a> {
@@ -107,6 +111,8 @@ impl<'a> PGNGame<'a> {
             metadata: HashMap::new(),
             game_result: String::new(),
             moves: Vec::new(),
+            comments: HashMap::new(),
+            played: false,
         };
 
         for child_node in parsed_pgn.into_inner() {
@@ -121,7 +127,38 @@ impl<'a> PGNGame<'a> {
                     g.game_result = child_node.as_str().to_string();
                 }
                 Rule::move_list => {
-                    g.moves.extend(child_node.into_inner());
+                    let pairs: Vec<Pair<Rule>> = child_node.into_inner().collect();
+                    // Extract trailing comments keyed by ply.
+                    let mut ply = 0usize;
+                    let mut last_ply: Option<usize> = None;
+                    for pair in &pairs {
+                        for inner in pair.clone().into_inner() {
+                            match inner.as_rule() {
+                                Rule::white_move => {
+                                    last_ply = Some(ply);
+                                    ply += 1;
+                                }
+                                Rule::black_move => {
+                                    last_ply = Some(ply);
+                                    ply += 1;
+                                }
+                                Rule::move_comment => {
+                                    if let Some(p) = last_ply {
+                                        let raw = inner.as_str();
+                                        let text = raw
+                                            .trim()
+                                            .trim_start_matches('{')
+                                            .trim_end_matches('}')
+                                            .trim()
+                                            .to_string();
+                                        g.comments.insert(p, text);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    g.moves.extend(pairs);
                 }
                 _ => {}
             }
@@ -139,6 +176,7 @@ impl<'a> PGNGame<'a> {
             let full_move = self.moves[ix].clone();
             self.process_move_pair(&full_move)?;
         }
+        self.played = true;
         Ok(())
     }
 
@@ -160,6 +198,74 @@ impl<'a> PGNGame<'a> {
 
     pub fn as_fen(&self) -> String {
         self.game.current().to_fen()
+    }
+
+    pub fn to_pgn(&mut self) -> Result<String, MoveError> {
+        if !self.played {
+            self.play_silently()?;
+        }
+        let mut out = String::new();
+        // Metadata tags.
+        for (key, value) in &self.metadata {
+            use std::fmt::Write as _;
+            let _ = writeln!(out, "[{} \"{}\"]", key, value);
+        }
+        if !self.metadata.is_empty() {
+            out.push('\n');
+        }
+
+        let game = &self.game;
+        let moves = game.moves();
+        let positions = game.positions();
+        let mut i = 0usize;
+        while i < moves.len() {
+            let move_no = i / 2 + 1;
+            if i.is_multiple_of(2) {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{}. ", move_no);
+                let mv = moves[i];
+                let san = positions[i].san(mv);
+                let _ = write!(out, "{}", san);
+                if let Some(c) = self.comments.get(&i) {
+                    let _ = write!(out, " {{{}}}", c);
+                }
+                i += 1;
+                if i < moves.len() {
+                    out.push(' ');
+                    let mv = moves[i];
+                    let san = positions[i].san(mv);
+                    let _ = write!(out, "{}", san);
+                    if let Some(c) = self.comments.get(&i) {
+                        let _ = write!(out, " {{{}}}", c);
+                    }
+                    i += 1;
+                }
+                out.push(' ');
+            } else {
+                // Lone black move at start (unusual); handle gracefully.
+                use std::fmt::Write as _;
+                let mv = moves[i];
+                let san = positions[i].san(mv);
+                let _ = write!(out, "{}. ... {} ", move_no, san);
+                if let Some(c) = self.comments.get(&i) {
+                    let _ = write!(out, "{{{}}} ", c);
+                }
+                i += 1;
+            }
+        }
+
+        let result_str = if !self.game_result.is_empty() {
+            self.game_result.clone()
+        } else {
+            match game.result() {
+                Some(GameResult::Win(Color::White)) => "1-0".to_string(),
+                Some(GameResult::Win(Color::Black)) => "0-1".to_string(),
+                Some(GameResult::Draw(_)) => "1/2-1/2".to_string(),
+                None => "*".to_string(),
+            }
+        };
+        let _ = write!(out, "{}", result_str);
+        Ok(out)
     }
 
     pub fn process_move_pair(&mut self, move_pair: &Pair<Rule>) -> Result<String, MoveError> {

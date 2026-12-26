@@ -48,3 +48,19 @@ impl Move {
         Self { from, to, kind }
     }
 }
+
+impl std::fmt::Display for Move {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}", self.from, self.to)?;
+        if let MoveKind::Promotion(promo) = self.kind {
+            let c = match promo {
+                PromotionPiece::Queen => 'q',
+                PromotionPiece::Rook => 'r',
+                PromotionPiece::Bishop => 'b',
+                PromotionPiece::Knight => 'n',
+            };
+            write!(f, "{}", c)?;
+        }
+        Ok(())
+    }
+}

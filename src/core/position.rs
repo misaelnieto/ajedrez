@@ -4,7 +4,7 @@ use crate::core::attacks::is_square_attacked;
 use crate::core::board::Board;
 use crate::core::castling::{CastlingRights, CastlingSide};
 use crate::core::color::Color;
-use crate::core::error::PositionError;
+use crate::core::error::{MoveError, PositionError};
 use crate::core::mv::{Move, MoveKind};
 use crate::core::piece::{PieceKind, PromotionPiece};
 use crate::core::square::Square;
@@ -417,6 +417,171 @@ impl Position {
             None
         }
     }
+
+    /// Standard algebraic notation for `mv` in this position.
+    pub fn san(&self, mv: Move) -> String {
+        // Castling.
+        if matches!(
+            mv.kind,
+            MoveKind::CastleKingside | MoveKind::CastleQueenside
+        ) {
+            let base = if matches!(mv.kind, MoveKind::CastleKingside) {
+                "O-O"
+            } else {
+                "O-O-O"
+            };
+            let new_pos = self.apply_move(mv).unwrap();
+            let suffix = check_suffix(&new_pos);
+            return format!("{}{}", base, suffix);
+        }
+
+        let piece = self.board().get(mv.from).unwrap();
+        let is_capture = self.board().get(mv.to).is_some() || mv.kind == MoveKind::EnPassant;
+
+        let promo_suffix = if let MoveKind::Promotion(p) = mv.kind {
+            format!(
+                "={}",
+                match p {
+                    PromotionPiece::Queen => "Q",
+                    PromotionPiece::Rook => "R",
+                    PromotionPiece::Bishop => "B",
+                    PromotionPiece::Knight => "N",
+                }
+            )
+        } else {
+            String::new()
+        };
+
+        let new_pos = self.apply_move(mv).unwrap();
+        let suffix = check_suffix(&new_pos);
+
+        if piece.kind == PieceKind::Pawn {
+            let mut s = String::new();
+            if is_capture {
+                use std::fmt::Write as _;
+                let _ = write!(s, "{}x{}", (b'a' + mv.from.file().index()) as char, mv.to);
+            } else {
+                use std::fmt::Write as _;
+                let _ = write!(s, "{}", mv.to);
+            }
+            s.push_str(&promo_suffix);
+            s.push_str(&suffix);
+            return s;
+        }
+
+        let letter = match piece.kind {
+            PieceKind::King => 'K',
+            PieceKind::Queen => 'Q',
+            PieceKind::Rook => 'R',
+            PieceKind::Bishop => 'B',
+            PieceKind::Knight => 'N',
+            PieceKind::Pawn => ' ',
+        };
+
+        // Disambiguation.
+        let candidates: Vec<Move> = self
+            .legal_moves()
+            .into_iter()
+            .filter(|m| m.to == mv.to && m.from != mv.from)
+            .filter(|m| self.board().get(m.from).map(|p| p.kind) == Some(piece.kind))
+            .collect();
+
+        let need_file = candidates.iter().any(|m| m.from.file() == mv.from.file());
+        let need_rank = candidates.iter().any(|m| m.from.rank() == mv.from.rank());
+
+        let disambig = if candidates.is_empty() {
+            String::new()
+        } else if need_file && need_rank {
+            format!("{}", mv.from)
+        } else if need_file {
+            format!("{}", mv.from.rank().number())
+        } else {
+            format!("{}", mv.from.file().to_char())
+        };
+
+        let mut s = String::new();
+        use std::fmt::Write as _;
+        let _ = write!(s, "{}{}", letter, disambig);
+        if is_capture {
+            s.push('x');
+        }
+        let _ = write!(s, "{}", mv.to);
+        s.push_str(&promo_suffix);
+        s.push_str(&suffix);
+        s
+    }
+
+    /// Parse a UCI move string in this position.
+    pub fn parse_uci(&self, s: &str) -> Result<Move, MoveError> {
+        let s = s.trim();
+        if s.len() < 4 {
+            return Err(MoveError::IllegalMovement);
+        }
+        let from: Square = s[0..2].parse().map_err(|_| MoveError::IllegalMovement)?;
+        let to: Square = s[2..4].parse().map_err(|_| MoveError::IllegalMovement)?;
+        let promo = if s.len() >= 5 {
+            match s.chars().nth(4) {
+                Some('q') | Some('Q') => Some(PromotionPiece::Queen),
+                Some('r') | Some('R') => Some(PromotionPiece::Rook),
+                Some('b') | Some('B') => Some(PromotionPiece::Bishop),
+                Some('n') | Some('N') => Some(PromotionPiece::Knight),
+                _ => return Err(MoveError::IllegalMovement),
+            }
+        } else {
+            None
+        };
+
+        for cand in self.legal_moves() {
+            if cand.from != from || cand.to != to {
+                continue;
+            }
+            match (cand.kind, promo) {
+                (MoveKind::Promotion(p), Some(pr)) if p == pr => return Ok(cand),
+                (MoveKind::Promotion(_), None) => continue,
+                (MoveKind::Promotion(_), Some(_)) => continue,
+                (_, None) => return Ok(cand),
+                (_, Some(_)) => continue,
+            }
+        }
+        Err(MoveError::IllegalMovement)
+    }
+
+    /// Parse a SAN move string in this position.
+    pub fn parse_san(&self, s: &str) -> Result<Move, MoveError> {
+        let needle = normalize_san(s);
+        let mut found: Option<Move> = None;
+        let mut count = 0usize;
+        for cand in self.legal_moves() {
+            let cand_san = normalize_san(&self.san(cand));
+            if cand_san == needle {
+                found = Some(cand);
+                count += 1;
+            }
+        }
+        if count == 1 {
+            found.ok_or(MoveError::IllegalMovement)
+        } else {
+            Err(MoveError::IllegalMovement)
+        }
+    }
+}
+
+fn check_suffix(pos: &Position) -> String {
+    if pos.is_checkmate() {
+        "#".to_string()
+    } else if pos.is_in_check(pos.side_to_move()) {
+        "+".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn normalize_san(s: &str) -> String {
+    s.trim()
+        .trim_end_matches('+')
+        .trim_end_matches('#')
+        .trim()
+        .to_string()
 }
 
 /// Why a game ended in a draw.
