@@ -94,6 +94,7 @@ impl PieceMove {
     }
 }
 
+/// A parsed PGN game that can be played back and re-exported.
 pub struct PGNGame<'a> {
     game: Game,
     metadata: HashMap<String, String>,
@@ -104,6 +105,7 @@ pub struct PGNGame<'a> {
 }
 
 impl<'a> PGNGame<'a> {
+    /// Parse a PGN string into a game.
     pub fn new(pgn_str: &'a str) -> Option<PGNGame<'a>> {
         let parsed_pgn = PGNParser::parse(Rule::game, pgn_str).ok()?.next()?;
         let mut g = PGNGame {
@@ -167,10 +169,12 @@ impl<'a> PGNGame<'a> {
         Some(g)
     }
 
+    /// Play all moves in the game, consuming it.
     pub fn play(mut self) {
         let _ = self.play_silently();
     }
 
+    /// Play all moves without consuming the game, returning an error on the first illegal move.
     pub fn play_silently(&mut self) -> Result<(), MoveError> {
         for ix in 0..self.moves.len() {
             let full_move = self.moves[ix].clone();
@@ -180,26 +184,32 @@ impl<'a> PGNGame<'a> {
         Ok(())
     }
 
+    /// Metadata tags parsed from the PGN header.
     pub fn metadata(&self) -> &HashMap<String, String> {
         &self.metadata
     }
 
+    /// The game result string from the PGN, if present.
     pub fn game_result(&self) -> &str {
         &self.game_result
     }
 
+    /// Number of full move pairs in the game.
     pub fn moves_count(&self) -> usize {
         self.moves.len()
     }
 
+    /// The current position after playing the moves.
     pub fn board(&self) -> &Position {
         self.game.current()
     }
 
+    /// FEN of the current position.
     pub fn as_fen(&self) -> String {
         self.game.current().to_fen()
     }
 
+    /// Render the game back to PGN text.
     pub fn to_pgn(&mut self) -> Result<String, MoveError> {
         if !self.played {
             self.play_silently()?;
@@ -268,6 +278,7 @@ impl<'a> PGNGame<'a> {
         Ok(out)
     }
 
+    /// Process a single move pair (white + black) from the parsed PGN.
     pub fn process_move_pair(&mut self, move_pair: &Pair<Rule>) -> Result<String, MoveError> {
         let mut move_number: usize = 0;
         let mut log_str = String::new();
@@ -299,6 +310,7 @@ impl<'a> PGNGame<'a> {
         Ok(log_str)
     }
 
+    /// Process a single complete move for the given side.
     pub fn process_complete_move(
         &mut self,
         move_ix: usize,

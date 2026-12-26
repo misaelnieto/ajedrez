@@ -1,4 +1,4 @@
-//! Presentation helpers for a [`Position`](crate::core::Position).
+//! Presentation helpers for a [`Position`].
 
 use crate::Color;
 use crate::PieceKind;
