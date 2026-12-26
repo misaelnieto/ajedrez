@@ -1,9 +1,10 @@
+use ajedrez::core::Game as CoreGame;
 use ajedrez::{ascii, Color, Move, MoveKind, Position, PromotionPiece, Square};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub struct Game {
-    pos: Position,
+    game: CoreGame,
 }
 
 fn js_err<E: std::fmt::Display>(err: E) -> JsValue {
@@ -16,26 +17,28 @@ impl Game {
     pub fn new() -> Game {
         console_error_panic_hook::set_once();
         Game {
-            pos: Position::initial(),
+            game: CoreGame::new(),
         }
     }
 
     pub fn from_fen(fen: &str) -> Result<Game, JsValue> {
         console_error_panic_hook::set_once();
         let pos = Position::from_fen(fen).map_err(js_err)?;
-        Ok(Game { pos })
+        Ok(Game {
+            game: CoreGame::from_position(pos),
+        })
     }
 
     pub fn fen(&self) -> String {
-        self.pos.to_fen()
+        self.game.current().to_fen()
     }
 
     pub fn ascii(&self) -> String {
-        ascii(&self.pos)
+        ascii(self.game.current())
     }
 
     pub fn turn(&self) -> String {
-        match self.pos.side_to_move() {
+        match self.game.current().side_to_move() {
             Color::White => "white".to_string(),
             Color::Black => "black".to_string(),
         }
@@ -48,7 +51,8 @@ impl Game {
         let to_sq = to.parse::<Square>().map_err(js_err)?;
 
         let candidates: Vec<Move> = self
-            .pos
+            .game
+            .current()
             .legal_moves_from(from_sq)
             .into_iter()
             .filter(|m| m.to == to_sq)
@@ -65,14 +69,14 @@ impl Game {
             .find(|m| matches!(m.kind, MoveKind::Promotion(PromotionPiece::Queen)))
             .unwrap_or(candidates[0]);
 
-        self.pos = self.pos.apply_move(mv).map_err(js_err)?;
+        self.game.make_move(mv).map_err(js_err)?;
         Ok(format!("{}{}", from, to))
     }
 
     /// Returns legal destination squares for the piece at `from` (e.g. "e2").
     pub fn legal_moves(&self, from: &str) -> Result<Vec<String>, JsValue> {
         let from_sq = from.parse::<Square>().map_err(js_err)?;
-        let moves = self.pos.legal_moves_from(from_sq);
+        let moves = self.game.current().legal_moves_from(from_sq);
         let mut out = Vec::with_capacity(moves.len());
         for mv in moves {
             out.push(mv.to.to_string());

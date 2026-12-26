@@ -11,7 +11,7 @@ use pest::iterators::Pair;
 use pest::Parser;
 use pest_derive::Parser;
 
-use crate::{Color, Move, MoveError, MoveKind, PieceKind, Position, PromotionPiece, Square};
+use crate::{Color, Game, Move, MoveError, MoveKind, PieceKind, Position, PromotionPiece, Square};
 
 #[derive(Parser)]
 #[grammar = "pgn.pest"]
@@ -93,7 +93,7 @@ impl PieceMove {
 }
 
 pub struct PGNGame<'a> {
-    board: Position,
+    game: Game,
     metadata: HashMap<String, String>,
     game_result: String,
     moves: Vec<Pair<'a, Rule>>,
@@ -103,7 +103,7 @@ impl<'a> PGNGame<'a> {
     pub fn new(pgn_str: &'a str) -> Option<PGNGame<'a>> {
         let parsed_pgn = PGNParser::parse(Rule::game, pgn_str).ok()?.next()?;
         let mut g = PGNGame {
-            board: Position::initial(),
+            game: Game::new(),
             metadata: HashMap::new(),
             game_result: String::new(),
             moves: Vec::new(),
@@ -155,11 +155,11 @@ impl<'a> PGNGame<'a> {
     }
 
     pub fn board(&self) -> &Position {
-        &self.board
+        self.game.current()
     }
 
     pub fn as_fen(&self) -> String {
-        self.board.to_fen()
+        self.game.current().to_fen()
     }
 
     pub fn process_move_pair(&mut self, move_pair: &Pair<Rule>) -> Result<String, MoveError> {
@@ -228,7 +228,7 @@ impl<'a> PGNGame<'a> {
                     ),
                 };
                 let mv = Move::with_kind(from, to, MoveKind::CastleKingside);
-                self.board = self.board.apply_move(mv)?;
+                self.game.make_move(mv)?;
                 return Ok(String::new());
             }
             Rule::castle_queenside => {
@@ -243,7 +243,7 @@ impl<'a> PGNGame<'a> {
                     ),
                 };
                 let mv = Move::with_kind(from, to, MoveKind::CastleQueenside);
-                self.board = self.board.apply_move(mv)?;
+                self.game.make_move(mv)?;
                 return Ok(String::new());
             }
             _ => {}
@@ -255,7 +255,7 @@ impl<'a> PGNGame<'a> {
         let mut available: Vec<Square> = Vec::new();
         for i in 0u8..64 {
             let sq = Square::from_index(i).unwrap();
-            if let Some(p) = self.board.board().get(sq) {
+            if let Some(p) = self.game.current().board().get(sq) {
                 if p.color == movement.color && p.kind == movement.piece {
                     if let Some(r) = movement.row_disambiguator {
                         if sq.rank().index() != r {
@@ -279,7 +279,7 @@ impl<'a> PGNGame<'a> {
         let target = movement.target_square();
         let mut possible: Vec<Move> = Vec::new();
         for from in available {
-            for cand in self.board.legal_moves_from(from) {
+            for cand in self.game.current().legal_moves_from(from) {
                 if cand.to != target {
                     continue;
                 }
@@ -297,7 +297,7 @@ impl<'a> PGNGame<'a> {
             0 => Err(MoveError::IllegalMovement),
             1 => {
                 let mv = possible[0];
-                self.board = self.board.apply_move(mv)?;
+                self.game.make_move(mv)?;
                 Ok(String::new())
             }
             _ => Err(MoveError::IllegalMovement),
