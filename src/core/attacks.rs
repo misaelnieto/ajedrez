@@ -6,6 +6,17 @@ use crate::core::piece::{Piece, PieceKind};
 use crate::core::square::Square;
 
 /// Whether `square` is attacked by any piece of `by_color`.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{Board, Color, Square, is_square_attacked};
+///
+/// let board = Board::starting();
+/// let f3: Square = "f3".parse().unwrap();
+/// assert!(is_square_attacked(&board, f3, Color::White));
+/// let e4: Square = "e4".parse().unwrap();
+/// assert!(!is_square_attacked(&board, e4, Color::White));
+/// ```
 pub fn is_square_attacked(board: &Board, square: Square, by_color: Color) -> bool {
     let sq_idx = square.index() as i32;
     let file = sq_idx % 8;

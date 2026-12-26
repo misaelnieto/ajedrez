@@ -184,6 +184,22 @@ impl FromStr for Rank {
 /// A square on the chessboard, stored as a compact 0..64 index.
 ///
 /// Index 0 is `a1`, index 7 is `h1`, index 56 is `a8`, index 63 is `h8`.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{File, Rank, Square};
+///
+/// let sq = Square::from_file_rank(File::E, Rank::R4);
+/// assert_eq!(sq.to_string(), "e4");
+/// assert_eq!(sq.index(), 28);
+/// assert_eq!(sq.file(), File::E);
+/// assert_eq!(sq.rank(), Rank::R4);
+///
+/// let parsed: Square = "e4".parse().unwrap();
+/// assert_eq!(parsed, sq);
+/// assert_eq!(Rank::from_number(4).unwrap(), Rank::R4);
+/// assert_eq!(File::from_index(4).unwrap(), File::E);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Square(u8);
 

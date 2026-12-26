@@ -7,6 +7,23 @@ use crate::core::mv::Move;
 use crate::core::position::{DrawReason, GameResult, Position};
 
 /// A mutable chess game container owning the position history.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{Game, Move, MoveKind, Position, Square};
+///
+/// let mut game = Game::from_position(Position::initial());
+/// let mv = Move::with_kind(
+///     "e2".parse::<Square>().unwrap(),
+///     "e4".parse::<Square>().unwrap(),
+///     MoveKind::DoublePawnPush,
+/// );
+/// game.make_move(mv).unwrap();
+/// assert_eq!(game.ply(), 1);
+/// let undone = game.undo().unwrap();
+/// assert_eq!(undone, mv);
+/// assert_eq!(game.ply(), 0);
+/// ```
 #[derive(Debug, Clone)]
 pub struct Game {
     positions: Vec<Position>,
@@ -85,6 +102,20 @@ impl Game {
     }
 
     /// Whether any position has occurred at least three times.
+    ///
+    /// # Examples
+    /// ```
+    /// use ajedrez::{Game, Move, MoveKind, Square};
+    ///
+    /// let mut game = Game::new();
+    /// for _ in 0..2 {
+    ///     game.make_move(Move::with_kind("g1".parse::<Square>().unwrap(), "f3".parse::<Square>().unwrap(), MoveKind::Normal)).unwrap();
+    ///     game.make_move(Move::with_kind("g8".parse::<Square>().unwrap(), "f6".parse::<Square>().unwrap(), MoveKind::Normal)).unwrap();
+    ///     game.make_move(Move::with_kind("f3".parse::<Square>().unwrap(), "g1".parse::<Square>().unwrap(), MoveKind::Normal)).unwrap();
+    ///     game.make_move(Move::with_kind("f6".parse::<Square>().unwrap(), "g8".parse::<Square>().unwrap(), MoveKind::Normal)).unwrap();
+    /// }
+    /// assert!(game.is_repetition());
+    /// ```
     pub fn is_repetition(&self) -> bool {
         self.repetition.values().any(|&count| count >= 3)
     }

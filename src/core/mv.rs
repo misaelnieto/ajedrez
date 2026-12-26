@@ -23,6 +23,24 @@ pub enum MoveKind {
 }
 
 /// A chess move.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{Move, MoveKind, PromotionPiece, Square};
+///
+/// let from: Square = "e2".parse().unwrap();
+/// let to: Square = "e4".parse().unwrap();
+/// let mv = Move::with_kind(from, to, MoveKind::DoublePawnPush);
+/// assert_eq!(mv.to_string(), "e2e4");
+/// assert_eq!(Move::new(from, to).kind, MoveKind::Normal);
+///
+/// let promo = Move::with_kind(
+///     "a7".parse().unwrap(),
+///     "a8".parse().unwrap(),
+///     MoveKind::Promotion(PromotionPiece::Queen),
+/// );
+/// assert_eq!(promo.to_string(), "a7a8q");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Move {
     /// Origin square.

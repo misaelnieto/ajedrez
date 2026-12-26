@@ -3,6 +3,26 @@
 use crate::core::color::Color;
 
 /// The castling rights of a position.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{CastlingRights, CastlingSide, Color};
+///
+/// let mut rights = CastlingRights::ALL;
+/// assert!(rights.can(Color::White, CastlingSide::Kingside));
+/// assert!(rights.can(Color::Black, CastlingSide::Queenside));
+///
+/// rights.revoke_color(Color::White);
+/// assert!(!rights.can(Color::White, CastlingSide::Kingside));
+/// assert!(!rights.can(Color::White, CastlingSide::Queenside));
+///
+/// let none = CastlingRights::NONE;
+/// assert!(!none.can(Color::Black, CastlingSide::Kingside));
+///
+/// let custom = CastlingRights::new(true, false, false, true);
+/// assert!(custom.can(Color::White, CastlingSide::Kingside));
+/// assert!(custom.can(Color::Black, CastlingSide::Queenside));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CastlingRights {
     white_kingside: bool,

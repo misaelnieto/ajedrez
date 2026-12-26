@@ -34,6 +34,37 @@ impl Position {
     }
 
     /// Construct a position, validating its invariants.
+    ///
+    /// # Examples
+    /// ```
+    /// use ajedrez::{Board, CastlingRights, Color, Position, PositionError};
+    ///
+    /// // A board with no white king is rejected.
+    /// let board = Board::empty();
+    /// let err = Position::new(
+    ///     board,
+    ///     Color::White,
+    ///     CastlingRights::NONE,
+    ///     None,
+    ///     0,
+    ///     1,
+    /// )
+    /// .unwrap_err();
+    /// assert_eq!(err, PositionError::MissingWhiteKing);
+    ///
+    /// // A zero fullmove number is rejected.
+    /// let board = Board::starting();
+    /// let err = Position::new(
+    ///     board,
+    ///     Color::White,
+    ///     CastlingRights::ALL,
+    ///     None,
+    ///     0,
+    ///     0,
+    /// )
+    /// .unwrap_err();
+    /// assert_eq!(err, PositionError::InvalidFullmoveNumber);
+    /// ```
     pub fn new(
         board: Board,
         side_to_move: Color,

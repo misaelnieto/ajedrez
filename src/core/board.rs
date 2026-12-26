@@ -5,6 +5,21 @@ use crate::core::piece::{Piece, PieceKind};
 use crate::core::square::Square;
 
 /// A compact chessboard: one optional piece per square.
+///
+/// # Examples
+/// ```
+/// use ajedrez::{Board, Color, Piece, PieceKind, Square};
+///
+/// let mut board = Board::empty();
+/// let sq: Square = "e4".parse().unwrap();
+/// board.set(sq, Piece::new(Color::White, PieceKind::Queen));
+/// assert_eq!(board.get(sq).unwrap().kind, PieceKind::Queen);
+///
+/// let captured = board.move_piece(sq, "e5".parse().unwrap());
+/// assert!(captured.is_none());
+/// assert!(board.get(sq).is_none());
+/// assert_eq!(board.get("e5".parse::<Square>().unwrap()).unwrap().kind, PieceKind::Queen);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Board {
     squares: [Option<Piece>; 64],
