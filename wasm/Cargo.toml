@@ -12,6 +12,6 @@ description = "WASM bindings for the ajedrez chess engine"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-ajedrez = { path = "..", default-features = false }
+ajedrez = { path = "..", default-features = true }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"

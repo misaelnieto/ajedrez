@@ -7,21 +7,20 @@ mod board_widget {
     use iced::Color;
     use iced::{Border, Element, Length, Rectangle, Shadow, Size};
 
-    use ajedrez::ChessBoard as AjedrezChessBoard;
+    use ajedrez::Position as AjedrezChessBoard;
 
     pub struct Board<'a> {
-        #[allow(dead_code)]
-        board: &'a AjedrezChessBoard,
         width: f32,
         height: f32,
+        _marker: std::marker::PhantomData<&'a AjedrezChessBoard>,
     }
 
     impl<'a> Board<'a> {
-        pub fn new(board: &'a AjedrezChessBoard) -> Self {
+        pub fn new(_board: &'a AjedrezChessBoard) -> Self {
             Board {
-                board,
                 width: 400.0,
                 height: 400.0,
+                _marker: std::marker::PhantomData,
             }
         }
     }
@@ -72,7 +71,7 @@ mod board_widget {
     }
 }
 
-use ajedrez::ChessBoard as AjedrezChessBoard;
+use ajedrez::Position as AjedrezChessBoard;
 use iced::widget::{column, container, text};
 use iced::Alignment;
 use iced::{Element, Length, Sandbox, Settings};
@@ -87,7 +86,7 @@ struct Chess {
 impl Chess {
     pub fn new() -> Self {
         Chess {
-            board: AjedrezChessBoard::new(),
+            board: AjedrezChessBoard::initial(),
         }
     }
 }

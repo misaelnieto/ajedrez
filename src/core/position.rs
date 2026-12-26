@@ -1,0 +1,480 @@
+//! Position state.
+
+use crate::core::attacks::is_square_attacked;
+use crate::core::board::Board;
+use crate::core::castling::{CastlingRights, CastlingSide};
+use crate::core::color::Color;
+use crate::core::error::PositionError;
+use crate::core::mv::{Move, MoveKind};
+use crate::core::piece::{PieceKind, PromotionPiece};
+use crate::core::square::Square;
+
+/// An immutable chess position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub(crate) board: Board,
+    pub(crate) side_to_move: Color,
+    pub(crate) castling: CastlingRights,
+    pub(crate) en_passant: Option<Square>,
+    pub(crate) halfmove_clock: u32,
+    pub(crate) fullmove_number: u32,
+}
+
+impl Position {
+    /// The standard starting position.
+    pub fn initial() -> Self {
+        Self {
+            board: Board::starting(),
+            side_to_move: Color::White,
+            castling: CastlingRights::ALL,
+            en_passant: None,
+            halfmove_clock: 0,
+            fullmove_number: 1,
+        }
+    }
+
+    /// Construct a position, validating its invariants.
+    pub fn new(
+        board: Board,
+        side_to_move: Color,
+        castling: CastlingRights,
+        en_passant: Option<Square>,
+        halfmove_clock: u32,
+        fullmove_number: u32,
+    ) -> Result<Self, PositionError> {
+        // Kings.
+        let white_kings = board.count(Color::White, PieceKind::King);
+        let black_kings = board.count(Color::Black, PieceKind::King);
+        if white_kings == 0 {
+            return Err(PositionError::MissingWhiteKing);
+        }
+        if black_kings == 0 {
+            return Err(PositionError::MissingBlackKing);
+        }
+        if white_kings > 1 {
+            return Err(PositionError::TooManyWhiteKings);
+        }
+        if black_kings > 1 {
+            return Err(PositionError::TooManyBlackKings);
+        }
+
+        // No pawns on back ranks.
+        for file in 0..8u8 {
+            if let Some(piece) = board.get(Square::from_index(file).unwrap()) {
+                if piece.kind == PieceKind::Pawn {
+                    return Err(PositionError::PawnOnBackRank);
+                }
+            }
+            if let Some(piece) = board.get(Square::from_index(56 + file).unwrap()) {
+                if piece.kind == PieceKind::Pawn {
+                    return Err(PositionError::PawnOnBackRank);
+                }
+            }
+        }
+
+        // En passant consistency.
+        if let Some(ep) = en_passant {
+            let ep_rank = ep.rank().index();
+            let expected_rank = match side_to_move {
+                Color::White => 5, // 6th rank
+                Color::Black => 2, // 3rd rank
+            };
+            if ep_rank != expected_rank {
+                return Err(PositionError::InconsistentEnPassant);
+            }
+            // The square itself must be empty.
+            if board.get(ep).is_some() {
+                return Err(PositionError::InconsistentEnPassant);
+            }
+            // The pawn that pushed must sit one rank behind.
+            let pawn_rank = match side_to_move {
+                Color::White => 4, // 5th rank
+                Color::Black => 3, // 4th rank
+            };
+            let pawn_square = Square::from_index(pawn_rank * 8 + ep.file().index()).unwrap();
+            match board.get(pawn_square) {
+                Some(p) if p.color == side_to_move.opposite() && p.kind == PieceKind::Pawn => {}
+                _ => return Err(PositionError::InconsistentEnPassant),
+            }
+        }
+
+        // Castling rights require the king and the relevant rook.
+        if castling.can(Color::White, CastlingSide::Kingside)
+            && (board.get(Square::from_index(4).unwrap()).map(|p| p.kind) != Some(PieceKind::King)
+                || board.get(Square::from_index(7).unwrap()).map(|p| p.kind)
+                    != Some(PieceKind::Rook))
+        {
+            return Err(PositionError::InconsistentEnPassant);
+        }
+        if castling.can(Color::White, CastlingSide::Queenside)
+            && (board.get(Square::from_index(4).unwrap()).map(|p| p.kind) != Some(PieceKind::King)
+                || board.get(Square::from_index(0).unwrap()).map(|p| p.kind)
+                    != Some(PieceKind::Rook))
+        {
+            return Err(PositionError::InconsistentEnPassant);
+        }
+        if castling.can(Color::Black, CastlingSide::Kingside)
+            && (board.get(Square::from_index(60).unwrap()).map(|p| p.kind) != Some(PieceKind::King)
+                || board.get(Square::from_index(63).unwrap()).map(|p| p.kind)
+                    != Some(PieceKind::Rook))
+        {
+            return Err(PositionError::InconsistentEnPassant);
+        }
+        if castling.can(Color::Black, CastlingSide::Queenside)
+            && (board.get(Square::from_index(60).unwrap()).map(|p| p.kind) != Some(PieceKind::King)
+                || board.get(Square::from_index(56).unwrap()).map(|p| p.kind)
+                    != Some(PieceKind::Rook))
+        {
+            return Err(PositionError::InconsistentEnPassant);
+        }
+
+        if fullmove_number == 0 {
+            return Err(PositionError::InvalidFullmoveNumber);
+        }
+
+        // The side not to move must not be in check.
+        let opponent = side_to_move.opposite();
+        if let Some(king_sq) = board.find_king(opponent) {
+            if is_square_attacked(&board, king_sq, side_to_move) {
+                return Err(PositionError::SideToMoveInCheck);
+            }
+        }
+
+        Ok(Self {
+            board,
+            side_to_move,
+            castling,
+            en_passant,
+            halfmove_clock,
+            fullmove_number,
+        })
+    }
+
+    /// The board.
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// Side to move.
+    pub fn side_to_move(&self) -> Color {
+        self.side_to_move
+    }
+
+    /// Castling rights.
+    pub fn castling(&self) -> CastlingRights {
+        self.castling
+    }
+
+    /// En passant target square, if any.
+    pub fn en_passant(&self) -> Option<Square> {
+        self.en_passant
+    }
+
+    /// Halfmove clock.
+    pub fn halfmove_clock(&self) -> u32 {
+        self.halfmove_clock
+    }
+
+    /// Fullmove number.
+    pub fn fullmove_number(&self) -> u32 {
+        self.fullmove_number
+    }
+
+    /// Whether the king of `color` is in check.
+    pub fn is_in_check(&self, color: Color) -> bool {
+        if let Some(king_sq) = self.board.find_king(color) {
+            is_square_attacked(&self.board, king_sq, color.opposite())
+        } else {
+            false
+        }
+    }
+
+    /// All legal moves for the side to move.
+    pub fn legal_moves(&self) -> Vec<Move> {
+        let mut out = Vec::new();
+        let color = self.side_to_move();
+        for from_idx in 0u8..64 {
+            let from = Square::from_index(from_idx).unwrap();
+            let piece = match self.board.get(from) {
+                Some(p) if p.color == color => p,
+                _ => continue,
+            };
+            // Generate candidate moves for this piece.
+            let mut candidates: Vec<Move> = Vec::new();
+            match piece.kind {
+                PieceKind::Pawn => gen_pawn_moves(self, from, color, &mut candidates),
+                PieceKind::Knight => gen_knight_moves(self, from, color, &mut candidates),
+                PieceKind::King => gen_king_moves(self, from, color, &mut candidates),
+                PieceKind::Bishop => gen_slider_moves(
+                    self,
+                    from,
+                    color,
+                    &[(1, 1), (1, -1), (-1, 1), (-1, -1)],
+                    &mut candidates,
+                ),
+                PieceKind::Rook => gen_slider_moves(
+                    self,
+                    from,
+                    color,
+                    &[(1, 0), (-1, 0), (0, 1), (0, -1)],
+                    &mut candidates,
+                ),
+                PieceKind::Queen => gen_slider_moves(
+                    self,
+                    from,
+                    color,
+                    &[
+                        (1, 0),
+                        (-1, 0),
+                        (0, 1),
+                        (0, -1),
+                        (1, 1),
+                        (1, -1),
+                        (-1, 1),
+                        (-1, -1),
+                    ],
+                    &mut candidates,
+                ),
+            }
+            for mv in candidates {
+                if self.apply_move(mv).is_ok() {
+                    out.push(mv);
+                }
+            }
+        }
+        // Castling moves are generated in gen_king_moves only when king on starting square;
+        // but ensure castling rights considered there.
+        let _ = color;
+        out
+    }
+
+    /// Legal moves originating from `square`.
+    pub fn legal_moves_from(&self, square: Square) -> Vec<Move> {
+        self.legal_moves()
+            .into_iter()
+            .filter(|m| m.from == square)
+            .collect()
+    }
+
+    /// Whether the side to move is checkmated.
+    pub fn is_checkmate(&self) -> bool {
+        self.is_in_check(self.side_to_move()) && self.legal_moves().is_empty()
+    }
+
+    /// Whether the side to move is stalemated.
+    pub fn is_stalemate(&self) -> bool {
+        !self.is_in_check(self.side_to_move()) && self.legal_moves().is_empty()
+    }
+
+    /// Whether the position is a draw by the fifty-move rule.
+    pub fn is_draw_by_fifty(&self) -> bool {
+        self.halfmove_clock >= 100
+    }
+
+    /// Classify the game result, if the game is over.
+    pub fn game_result(&self) -> Option<GameResult> {
+        if self.is_checkmate() {
+            Some(GameResult::Win(self.side_to_move().opposite()))
+        } else if self.is_stalemate() || self.is_draw_by_fifty() {
+            Some(GameResult::Draw)
+        } else {
+            None
+        }
+    }
+}
+
+/// Outcome of a finished game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameResult {
+    /// A side won.
+    Win(Color),
+    /// The game is a draw.
+    Draw,
+}
+
+// --- pseudo-legal move generation helpers ---
+
+fn gen_pawn_moves(pos: &Position, from: Square, color: Color, out: &mut Vec<Move>) {
+    let board = pos.board();
+    let dir: i32 = match color {
+        Color::White => 1,
+        Color::Black => -1,
+    };
+    let fr = from.rank().index() as i32;
+    let ff = from.file().index() as i32;
+    let last_rank = match color {
+        Color::White => 7i32,
+        Color::Black => 0i32,
+    };
+    let start_rank = match color {
+        Color::White => 1i32,
+        Color::Black => 6i32,
+    };
+
+    // Forward one.
+    let tr = fr + dir;
+    if (0..8).contains(&tr) {
+        let to = Square::from_index((tr as u8) * 8 + ff as u8).unwrap();
+        if board.get(to).is_none() {
+            if tr == last_rank {
+                for promo in [
+                    PromotionPiece::Queen,
+                    PromotionPiece::Rook,
+                    PromotionPiece::Bishop,
+                    PromotionPiece::Knight,
+                ] {
+                    out.push(Move::with_kind(from, to, MoveKind::Promotion(promo)));
+                }
+            } else {
+                out.push(Move::with_kind(from, to, MoveKind::Normal));
+            }
+            // Forward two.
+            if fr == start_rank {
+                let tr2 = fr + 2 * dir;
+                let mid = Square::from_index(((fr + dir) as u8) * 8 + ff as u8).unwrap();
+                let to2 = Square::from_index((tr2 as u8) * 8 + ff as u8).unwrap();
+                if board.get(mid).is_none() && board.get(to2).is_none() {
+                    out.push(Move::with_kind(from, to2, MoveKind::DoublePawnPush));
+                }
+            }
+        }
+    }
+
+    // Captures.
+    for df in [-1i32, 1i32] {
+        let tf = ff + df;
+        let tr = fr + dir;
+        if !(0..8).contains(&tf) || !(0..8).contains(&tr) {
+            continue;
+        }
+        let to = Square::from_index((tr as u8) * 8 + tf as u8).unwrap();
+        // normal capture
+        if let Some(p) = board.get(to) {
+            if p.color != color {
+                if tr == last_rank {
+                    for promo in [
+                        PromotionPiece::Queen,
+                        PromotionPiece::Rook,
+                        PromotionPiece::Bishop,
+                        PromotionPiece::Knight,
+                    ] {
+                        out.push(Move::with_kind(from, to, MoveKind::Promotion(promo)));
+                    }
+                } else {
+                    out.push(Move::with_kind(from, to, MoveKind::Capture));
+                }
+            }
+        }
+        // en passant
+        if pos.en_passant() == Some(to) {
+            out.push(Move::with_kind(from, to, MoveKind::EnPassant));
+        }
+    }
+}
+
+fn gen_knight_moves(pos: &Position, from: Square, color: Color, out: &mut Vec<Move>) {
+    let board = pos.board();
+    let (fr, ff) = (from.rank().index() as i32, from.file().index() as i32);
+    for (dr, df) in [
+        (-2i32, -1i32),
+        (-2, 1),
+        (-1, -2),
+        (-1, 2),
+        (1, -2),
+        (1, 2),
+        (2, -1),
+        (2, 1),
+    ] {
+        let tr = fr + dr;
+        let tf = ff + df;
+        if !(0..8).contains(&tr) || !(0..8).contains(&tf) {
+            continue;
+        }
+        let to = Square::from_index((tr as u8) * 8 + (tf as u8)).unwrap();
+        match board.get(to) {
+            None => out.push(Move::with_kind(from, to, MoveKind::Normal)),
+            Some(p) if p.color != color => out.push(Move::with_kind(from, to, MoveKind::Capture)),
+            _ => {}
+        }
+    }
+}
+
+fn gen_king_moves(pos: &Position, from: Square, color: Color, out: &mut Vec<Move>) {
+    let board = pos.board();
+    let (fr, ff) = (from.rank().index() as i32, from.file().index() as i32);
+    for dr in -1i32..=1 {
+        for df in -1i32..=1 {
+            if dr == 0 && df == 0 {
+                continue;
+            }
+            let tr = fr + dr;
+            let tf = ff + df;
+            if !(0..8).contains(&tr) || !(0..8).contains(&tf) {
+                continue;
+            }
+            let to = Square::from_index((tr as u8) * 8 + (tf as u8)).unwrap();
+            match board.get(to) {
+                None => out.push(Move::with_kind(from, to, MoveKind::Normal)),
+                Some(p) if p.color != color => {
+                    out.push(Move::with_kind(from, to, MoveKind::Capture))
+                }
+                _ => {}
+            }
+        }
+    }
+    // Castling candidates.
+    let starting_square = match color {
+        Color::White => Square::from_index(4).unwrap(),
+        Color::Black => Square::from_index(60).unwrap(),
+    };
+    if from == starting_square {
+        if pos
+            .castling()
+            .can(color, crate::core::castling::CastlingSide::Kingside)
+        {
+            let to = match color {
+                Color::White => Square::from_index(6).unwrap(),
+                Color::Black => Square::from_index(62).unwrap(),
+            };
+            out.push(Move::with_kind(from, to, MoveKind::CastleKingside));
+        }
+        if pos
+            .castling()
+            .can(color, crate::core::castling::CastlingSide::Queenside)
+        {
+            let to = match color {
+                Color::White => Square::from_index(2).unwrap(),
+                Color::Black => Square::from_index(58).unwrap(),
+            };
+            out.push(Move::with_kind(from, to, MoveKind::CastleQueenside));
+        }
+    }
+}
+
+fn gen_slider_moves(
+    pos: &Position,
+    from: Square,
+    color: Color,
+    dirs: &[(i32, i32)],
+    out: &mut Vec<Move>,
+) {
+    let board = pos.board();
+    let (r, f) = (from.rank().index() as i32, from.file().index() as i32);
+    for &(dr, df) in dirs {
+        let mut cr = r + dr;
+        let mut cf = f + df;
+        while (0..8).contains(&cr) && (0..8).contains(&cf) {
+            let to = Square::from_index((cr as u8) * 8 + (cf as u8)).unwrap();
+            match board.get(to) {
+                None => out.push(Move::with_kind(from, to, MoveKind::Normal)),
+                Some(p) if p.color != color => {
+                    out.push(Move::with_kind(from, to, MoveKind::Capture));
+                    break;
+                }
+                Some(_) => break,
+            }
+            cr += dr;
+            cf += df;
+        }
+    }
+}

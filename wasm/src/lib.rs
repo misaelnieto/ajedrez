@@ -1,11 +1,9 @@
-use std::str::FromStr;
-
-use ajedrez::{pos_from_str, ChessBoard, Move, INITIAL_FEN_BOARD};
+use ajedrez::{ascii, Color, Move, MoveKind, Position, PromotionPiece, Square};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub struct Game {
-    board: ChessBoard,
+    pos: Position,
 }
 
 fn js_err<E: std::fmt::Display>(err: E) -> JsValue {
@@ -17,60 +15,67 @@ impl Game {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Game {
         console_error_panic_hook::set_once();
-        let board = ChessBoard::from_str(INITIAL_FEN_BOARD).expect("initial FEN should be valid");
-        Game { board }
+        Game {
+            pos: Position::initial(),
+        }
     }
 
     pub fn from_fen(fen: &str) -> Result<Game, JsValue> {
         console_error_panic_hook::set_once();
-        let board = ChessBoard::from_str(fen).map_err(js_err)?;
-        Ok(Game { board })
+        let pos = Position::from_fen(fen).map_err(js_err)?;
+        Ok(Game { pos })
     }
 
     pub fn fen(&self) -> String {
-        use ajedrez::BoardAsFEN;
-        self.board.as_fen()
+        self.pos.to_fen()
     }
 
     pub fn ascii(&self) -> String {
-        self.board.as_str()
+        ascii(&self.pos)
     }
 
     pub fn turn(&self) -> String {
-        match self.board.active_color {
-            ajedrez::Color::White => "white".to_string(),
-            ajedrez::Color::Black => "black".to_string(),
+        match self.pos.side_to_move() {
+            Color::White => "white".to_string(),
+            Color::Black => "black".to_string(),
         }
     }
 
     /// Makes a move using algebraic squares like "e2", "e4".
     /// Returns a human-readable description of the move.
     pub fn make_move(&mut self, from: &str, to: &str) -> Result<String, JsValue> {
-        let from = pos_from_str(from).map_err(js_err)?;
-        let to = pos_from_str(to).map_err(js_err)?;
-        let mv = Move::new(from, to);
-        self.board
-            .move_piece(mv)
-            .map_err(|e| JsValue::from_str(&format!("{e:?}")))
+        let from_sq = from.parse::<Square>().map_err(js_err)?;
+        let to_sq = to.parse::<Square>().map_err(js_err)?;
+
+        let candidates: Vec<Move> = self
+            .pos
+            .legal_moves_from(from_sq)
+            .into_iter()
+            .filter(|m| m.to == to_sq)
+            .collect();
+
+        if candidates.is_empty() {
+            return Err(JsValue::from_str("No legal move for the given squares"));
+        }
+
+        // Prefer queen promotion when unspecified.
+        let mv = candidates
+            .iter()
+            .copied()
+            .find(|m| matches!(m.kind, MoveKind::Promotion(PromotionPiece::Queen)))
+            .unwrap_or(candidates[0]);
+
+        self.pos = self.pos.apply_move(mv).map_err(js_err)?;
+        Ok(format!("{}{}", from, to))
     }
 
     /// Returns legal destination squares for the piece at `from` (e.g. "e2").
-    ///
-    /// Uses the engine's full legal move generator, including king-safety
-    /// filtering, castling, en passant and promotions.
     pub fn legal_moves(&self, from: &str) -> Result<Vec<String>, JsValue> {
-        let from_pos = pos_from_str(from).map_err(js_err)?;
-        self.board
-            .get_piece_0(from_pos.0, from_pos.1)
-            .ok_or_else(|| JsValue::from_str("No piece at source square"))?;
-
-        let moves = self.board.generate_legal_moves(from_pos);
-
+        let from_sq = from.parse::<Square>().map_err(js_err)?;
+        let moves = self.pos.legal_moves_from(from_sq);
         let mut out = Vec::with_capacity(moves.len());
         for mv in moves {
-            let rank = (ajedrez::BOARD_SIZE - mv.to.0) as u8;
-            let file = (b'a' + mv.to.1 as u8) as char;
-            out.push(format!("{file}{rank}"));
+            out.push(mv.to.to_string());
         }
         Ok(out)
     }

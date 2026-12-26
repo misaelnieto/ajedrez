@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `color` Cargo feature (default-enabled) to gate ANSI board coloring; `colored` is now an optional dependency for non-terminal/WASM builds.
 - Dual licensing files (`LICENSE-MIT`, `LICENSE-APACHE`) and expanded README/package metadata.
 - Read-only/testability accessors on `PGNGame` (`play_silently`, `metadata`, `game_result`, `moves_count`, `board`, `as_fen`) for playing games without printing to stdout.
+- Ported PGN parsing to the new core as `src/pgn.rs` (feature `pgn`, default on), including move inference and castling.
 - `Default` implementation for `ChessBoard`.
 
 ### Changed
@@ -41,3 +42,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed empty/broken test scaffolding (`tests/tests.rs` and an unused `mod tests;` from `tests/test_piece.rs`).
 - Removed the unused `regex` dependency and the dead `Rank2Index` trait.
+- Removed the legacy `legacy/` crate (`ajedrez-legacy`) and its workspace member; FEN/PGN now live in the main crate behind the `fen`/`pgn` features.

@@ -9,9 +9,8 @@ Dual-licensed under [Apache 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
 
 # Features
 
-- [x] Basic board structure and movement validation
-- [x] Basic PGN loader
-- [x] Basic FEN support 
+- [x] Core rules and position state (`ajedrez` crate, formats-free)
+- [x] FEN and PGN adapters as optional features (`fen`, `pgn`)
 - [x] Unit tests
 - [ ] User interface
 - [ ] Comprehensive documentation

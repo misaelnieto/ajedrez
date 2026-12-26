@@ -1,5 +1,2 @@
-indent_style = "Block"
 reorder_imports = true
-brace_style = "PreferSameLine"
 edition = "2021"
-
