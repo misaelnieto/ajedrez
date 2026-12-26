@@ -18,5 +18,5 @@ pub use color::Color;
 pub use error::{MoveError, PositionError, SquareError};
 pub use mv::{Move, MoveKind};
 pub use piece::{Piece, PieceKind, PromotionPiece};
-pub use position::{GameResult, Position};
+pub use position::{DrawReason, GameResult, Position};
 pub use square::{File, Rank, Square};

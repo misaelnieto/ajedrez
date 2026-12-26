@@ -1,4 +1,4 @@
-use ajedrez::{Move, MoveKind, Position, Square};
+use ajedrez::{DrawReason, GameResult, Move, MoveKind, Position, Square};
 
 fn sq(s: &str) -> Square {
     s.parse().unwrap()
@@ -74,4 +74,130 @@ fn fifty_move_rule() {
     )
     .unwrap();
     assert!(pos.is_draw_by_fifty());
+}
+
+#[test]
+fn insufficient_material_k_vs_k() {
+    let mut board = ajedrez::Board::empty();
+    board.set(
+        sq("e1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("e8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::King),
+    );
+    let pos = ajedrez::Position::new(
+        board,
+        ajedrez::Color::White,
+        ajedrez::CastlingRights::NONE,
+        None,
+        0,
+        1,
+    )
+    .unwrap();
+    assert!(pos.is_insufficient_material());
+    assert_eq!(
+        pos.game_result(),
+        Some(GameResult::Draw(DrawReason::InsufficientMaterial))
+    );
+}
+
+#[test]
+fn insufficient_material_bishops_same_color_dead() {
+    let mut board = ajedrez::Board::empty();
+    board.set(
+        sq("e1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("c1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::Bishop),
+    );
+    board.set(
+        sq("e8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("d8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::Bishop),
+    );
+    let pos = ajedrez::Position::new(
+        board,
+        ajedrez::Color::White,
+        ajedrez::CastlingRights::NONE,
+        None,
+        0,
+        1,
+    )
+    .unwrap();
+    assert!(pos.is_insufficient_material());
+}
+
+#[test]
+fn sufficient_material_bishops_opposite_colors() {
+    let mut board = ajedrez::Board::empty();
+    board.set(
+        sq("e1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("c1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::Bishop),
+    );
+    board.set(
+        sq("e8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("c8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::Bishop),
+    );
+    let pos = ajedrez::Position::new(
+        board,
+        ajedrez::Color::White,
+        ajedrez::CastlingRights::NONE,
+        None,
+        0,
+        1,
+    )
+    .unwrap();
+    // c1 parity even, c8 parity: file2+rank7=9 odd -> opposite colors -> sufficient
+    assert!(!pos.is_insufficient_material());
+}
+
+#[test]
+fn sufficient_material_with_queen() {
+    let mut board = ajedrez::Board::empty();
+    board.set(
+        sq("e1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::King),
+    );
+    board.set(
+        sq("d1"),
+        ajedrez::Piece::new(ajedrez::Color::White, ajedrez::PieceKind::Queen),
+    );
+    board.set(
+        sq("e8"),
+        ajedrez::Piece::new(ajedrez::Color::Black, ajedrez::PieceKind::King),
+    );
+    let pos = ajedrez::Position::new(
+        board,
+        ajedrez::Color::White,
+        ajedrez::CastlingRights::NONE,
+        None,
+        0,
+        1,
+    )
+    .unwrap();
+    assert!(!pos.is_insufficient_material());
+}
+
+#[test]
+fn repetition_key_differs_by_side() {
+    let pos = Position::initial();
+    // side to move changes after a move, so the key must change.
+    let mv = Move::with_kind(sq("e2"), sq("e4"), MoveKind::DoublePawnPush);
+    let p2 = pos.apply_move(mv).unwrap();
+    assert_ne!(pos.repetition_key(), p2.repetition_key());
 }

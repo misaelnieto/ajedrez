@@ -271,16 +271,165 @@ impl Position {
         self.halfmove_clock >= 100
     }
 
+    /// Whether neither side can possibly checkmate the other (dead position).
+    ///
+    /// Covers the classic insufficient-material cases: king vs king,
+    /// king + single minor vs king, and king + bishop vs king + bishop
+    /// where the bishops sit on squares of the same color.
+    pub fn is_insufficient_material(&self) -> bool {
+        let board = self.board();
+        let mut white_minors: Vec<(PieceKind, Square)> = Vec::new();
+        let mut black_minors: Vec<(PieceKind, Square)> = Vec::new();
+        let mut white_heavy = false;
+        let mut black_heavy = false;
+
+        for idx in 0u8..64 {
+            let sq = Square::from_index(idx).unwrap();
+            if let Some(piece) = board.get(sq) {
+                if piece.kind == PieceKind::King {
+                    continue;
+                }
+                match piece.kind {
+                    PieceKind::Pawn | PieceKind::Rook | PieceKind::Queen => {
+                        if piece.color == Color::White {
+                            white_heavy = true;
+                        } else {
+                            black_heavy = true;
+                        }
+                    }
+                    PieceKind::Bishop | PieceKind::Knight => {
+                        if piece.color == Color::White {
+                            white_minors.push((piece.kind, sq));
+                        } else {
+                            black_minors.push((piece.kind, sq));
+                        }
+                    }
+                    PieceKind::King => {}
+                }
+            }
+        }
+
+        if white_heavy || black_heavy {
+            return false;
+        }
+
+        // King vs king.
+        if white_minors.is_empty() && black_minors.is_empty() {
+            return true;
+        }
+        // King + single minor vs king.
+        if white_minors.len() == 1 && black_minors.is_empty() {
+            return true;
+        }
+        if black_minors.len() == 1 && white_minors.is_empty() {
+            return true;
+        }
+        // King + bishop vs king + bishop, same-colored bishops.
+        if white_minors.len() == 1 && black_minors.len() == 1 {
+            if let (PieceKind::Bishop, w_sq) = white_minors[0] {
+                if let (PieceKind::Bishop, b_sq) = black_minors[0] {
+                    let w_color = (w_sq.file().index() + w_sq.rank().index()) % 2;
+                    let b_color = (b_sq.file().index() + b_sq.rank().index()) % 2;
+                    if w_color == b_color {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// A position key suitable for threefold-repetition detection.
+    ///
+    /// Includes the board, side to move, castling rights and en passant
+    /// square, but deliberately excludes the halfmove clock and fullmove
+    /// number, which do not affect repetition.
+    pub fn repetition_key(&self) -> u64 {
+        // FNV-1a over a canonical encoding of the position.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let prime: u64 = 0x0100_0000_01b3;
+
+        for idx in 0u8..64 {
+            let sq = Square::from_index(idx).unwrap();
+            if let Some(piece) = self.board().get(sq) {
+                let kind_code: u64 = match piece.kind {
+                    PieceKind::Pawn => 1,
+                    PieceKind::Knight => 2,
+                    PieceKind::Bishop => 3,
+                    PieceKind::Rook => 4,
+                    PieceKind::Queen => 5,
+                    PieceKind::King => 6,
+                };
+                let color_code: u64 = if piece.color == Color::White { 0 } else { 1 };
+                // Encode square, kind and color into one mixed value.
+                let value = (idx as u64 + 1) * 16 + kind_code * 2 + color_code;
+                hash ^= value;
+                hash = hash.wrapping_mul(prime);
+            }
+        }
+
+        // Side to move.
+        hash ^= if self.side_to_move() == Color::White {
+            0xa1
+        } else {
+            0xb2
+        };
+        hash = hash.wrapping_mul(prime);
+
+        // Castling rights.
+        let cr = self.castling();
+        let mut cr_code: u64 = 0;
+        if cr.can(Color::White, CastlingSide::Kingside) {
+            cr_code |= 1;
+        }
+        if cr.can(Color::White, CastlingSide::Queenside) {
+            cr_code |= 2;
+        }
+        if cr.can(Color::Black, CastlingSide::Kingside) {
+            cr_code |= 4;
+        }
+        if cr.can(Color::Black, CastlingSide::Queenside) {
+            cr_code |= 8;
+        }
+        hash ^= cr_code;
+        hash = hash.wrapping_mul(prime);
+
+        // En passant square.
+        if let Some(ep) = self.en_passant() {
+            hash ^= (ep.index() as u64 + 1) * 31;
+            hash = hash.wrapping_mul(prime);
+        }
+
+        hash
+    }
+
     /// Classify the game result, if the game is over.
     pub fn game_result(&self) -> Option<GameResult> {
         if self.is_checkmate() {
             Some(GameResult::Win(self.side_to_move().opposite()))
-        } else if self.is_stalemate() || self.is_draw_by_fifty() {
-            Some(GameResult::Draw)
+        } else if self.is_stalemate() {
+            Some(GameResult::Draw(DrawReason::Stalemate))
+        } else if self.is_draw_by_fifty() {
+            Some(GameResult::Draw(DrawReason::FiftyMove))
+        } else if self.is_insufficient_material() {
+            Some(GameResult::Draw(DrawReason::InsufficientMaterial))
         } else {
             None
         }
     }
+}
+
+/// Why a game ended in a draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DrawReason {
+    /// The side to move has no legal moves and is not in check.
+    Stalemate,
+    /// The fifty-move rule.
+    FiftyMove,
+    /// Neither side can possibly checkmate the other.
+    InsufficientMaterial,
+    /// The same position occurred three times.
+    Repetition,
 }
 
 /// Outcome of a finished game.
@@ -288,8 +437,8 @@ impl Position {
 pub enum GameResult {
     /// A side won.
     Win(Color),
-    /// The game is a draw.
-    Draw,
+    /// The game is a draw, with a reason.
+    Draw(DrawReason),
 }
 
 // --- pseudo-legal move generation helpers ---
